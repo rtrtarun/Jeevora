@@ -1,0 +1,647 @@
+CARELOOP AI End-to-End Hackathon Project Blueprint Challenge: Population
+Health — Closing the Screening-to-Care Loop
+
+VERSION Concept and prototype planning document. This describes a
+proposed solution, not a claim that a prototype has already been built.
+
+====================================================================== 1.
+EXECUTIVE SUMMARY
+======================================================================
+
+CareLoop AI is a screening follow-up and care-coordination platform
+designed to help healthcare teams track an actionable screening result
+from receipt through communication, acknowledgement, consultation,
+referral, follow-up and documented closure.
+
+The core problem is not simply identifying a screening result. It is
+ensuring that the right next step happens, that a responsible owner is
+known, that delays are visible, and that closure is supported by
+appropriate evidence.
+
+CareLoop AI combines: - A case-management application and shared case
+timeline. - Deterministic workflow rules for due dates, required steps,
+ownership and closure. - AI-assisted case summaries and draft
+communications. - A work queue for overdue, unassigned, rejected or
+stalled cases. - Human approval for consequential clinical or
+patient-facing actions. - Audit logs and metrics for evaluating workflow
+performance.
+
+The hackathon prototype should use synthetic patient data. It should not
+diagnose, choose treatment, or autonomously make clinical decisions.
+
+ONE-LINE PITCH “CareLoop AI turns fragmented screening follow-ups into a
+visible, accountable, and auditable care journey.”
+
+======================================================================
+2. PROBLEM ANALYSIS
+======================================================================
+
+The challenge statement describes gaps across organizations and care
+settings. Examples include: 1. A screening result is recorded, but
+notification status is unknown. 2. A notification is delivered, but
+patient acknowledgement or understanding is unknown. 3. A clinician
+consultation or confirmatory test is needed, but the next task is not
+assigned. 4. A referral is sent, but the receiving provider has not
+accepted it. 5. A referral is accepted, but an appointment or outcome is
+missing. 6. A patient moves between providers and the previous owner
+assumes another team is responsible. 7. A case is marked complete
+without all required evidence or an authorized decision.
+
+ROOT CAUSE THEMES - Fragmented systems and inconsistent status
+updates. - Missing or unclear case ownership. - Manual follow-up and
+communication. - Lack of a shared timeline across hand-offs. - Delays
+that are hard to see until someone manually checks. - Closure criteria
+that are not consistently enforced.
+
+DESIGN PRINCIPLE Every case should answer these questions: - What
+happened? - What must happen next? - Who owns the next action? - By when
+should it happen? - What evidence proves it happened? - Who can
+authorize closure?
+
+======================================================================
+3. PROPOSED SOLUTION AND MVP SCOPE
+======================================================================
+
+MVP FEATURES — BUILD THESE FIRST 1. Create or import a screening case
+using synthetic data. 2. Show the case’s end-to-end event timeline. 3.
+Track notification, acknowledgement, consultation, referral, appointment
+and closure statuses. 4. Detect overdue or missing workflow steps using
+deterministic rules. 5. Assign an owner and due date to each next
+action. 6. Generate an AI-assisted case summary explaining the missing
+step, using supplied case facts. 7. Draft a reminder, referral follow-up
+or escalation for staff review. 8. Require a human to approve
+consequential communication or action. 9. Record status changes,
+approvals and closure evidence in an audit trail. 10. Display
+operational metrics on a dashboard.
+
+AFTER THE MVP - Multilingual communication. - FHIR-compatible
+integration with electronic health record systems. - Provider directory
+and referral routing. - More advanced analytics and configurable
+service-level agreements. - MCP-based integration with approved tools,
+if it adds clear value.
+
+DO NOT START WITH - Autonomous diagnosis or treatment recommendations. -
+Direct access to real patient records. - Many loosely defined agents. -
+Complex integrations before the core case lifecycle works. - Claims of
+clinical outcome improvements without real evidence.
+
+======================================================================
+4. END-TO-END USE CASE
+======================================================================
+
+FICTIONAL EXAMPLE Case ID: CL-1007 Patient: Synthetic patient “Patient
+A” Event: Screening result requires follow-up according to a fictional,
+approved workflow. Important: The application does not decide the
+medical meaning of the result. A qualified clinician determines the
+appropriate clinical next step.
+
+STEP 1 — RESULT RECEIVED A screening program or lab sends a result
+event, or a staff member enters a synthetic case. System actions: -
+Create a case ID. - Record source, timestamp, result category and
+permitted metadata. - Link the case to an authorized care team. - Start
+the configured workflow. Expected state: RESULT_RECEIVED.
+
+STEP 2 — NOTIFICATION PREPARED AND SENT The workflow identifies the
+approved notification step. - The system prepares a clear, accessible
+draft. - Authorized staff review and approve it. - The delivery channel
+records sent/delivered/failed status where available. - Delivery is not
+treated as proof of patient understanding. Expected state:
+NOTIFICATION_PENDING, NOTIFICATION_SENT or NOTIFICATION_FAILED.
+
+STEP 3 — ACKNOWLEDGEMENT TRACKED - The system records acknowledgement
+separately from delivery. - If acknowledgement is absent past the
+configured due time, the case appears in the work queue. - AI may
+summarize the communication history and draft a staff task. - Staff
+decide whether and how to contact the patient. Expected state:
+ACKNOWLEDGEMENT_PENDING or ACKNOWLEDGED.
+
+STEP 4 — CLINICAL REVIEW / CONFIRMATION - A qualified clinician reviews
+the result and case context. - The clinician records the next step, such
+as consultation, confirmatory testing or another approved pathway. - The
+platform records the decision and responsible owner. - AI can summarize
+existing information but cannot make the clinical decision. Expected
+state: CLINICAL_REVIEW_PENDING, ACTION_DEFINED or CONFIRMATION_PENDING.
+
+STEP 5 — REFERRAL CREATED AND HANDED OFF - A referral task is prepared
+from approved information. - The sending team submits it through a
+simulated integration or approved workflow. - The receiving provider’s
+status is tracked: sent, accepted, rejected, more information required
+or unavailable. - Rejected or stalled referrals return to a visible
+queue with a named owner. Expected state: REFERRAL_SENT,
+REFERRAL_ACCEPTED, REFERRAL_REJECTED or REFERRAL_STALLED.
+
+STEP 6 — APPOINTMENT / FOLLOW-UP OUTCOME - The appointment status is
+recorded. - A missed or unconfirmed appointment creates a follow-up task
+according to policy. - A clinician records the outcome or next care
+plan. - The system tracks outstanding actions rather than assuming that
+an appointment means care is complete. Expected state:
+APPOINTMENT_PENDING, APPOINTMENT_COMPLETED or FOLLOW_UP_REQUIRED.
+
+STEP 7 — DOCUMENTED CLOSURE The workflow checks the configured closure
+requirements. Examples may include: - Required notification and
+communication records. - Required consultation or referral outcome. -
+Required clinical decision or documented follow-up plan. - Named owner
+and timestamps. - Authorized human confirmation. If evidence is missing,
+closure is blocked and the missing requirement is shown. If the
+requirements are satisfied and an authorized person confirms closure,
+record the closure event. Expected state: CLOSED, or
+OPEN_ACTION_REQUIRED if requirements remain.
+
+STEP 8 — REPORTING Dashboard measures: - Open actionable cases. - Cases
+overdue by workflow stage. - Cases with no owner. - Referral acceptance
+and completion status. - Median time between selected workflow events. -
+Percentage of cases with required closure evidence. - Reasons for delays
+and drop-offs. Use synthetic data for the demo and label all figures as
+illustrative.
+
+======================================================================
+5. SYSTEM FLOW DIAGRAM (TEXT)
+======================================================================
+
+  ------------- --------------
+  Lab /         
+  Screening     
+  Program       
+  Synthetic     
+  result event  
+
+  ------------- --------------
+
+              |
+              v
+
+  ------------- --------------
+  Case Intake   
+  API Validate, 
+  create case   
+  ID            
+
+  ------------- --------------
+
+              |
+              v
+
+  ------------- --------------
+  Workflow /    
+  Policy Engine 
+  State, owner, 
+  due date      
+
+  ------------- --------------
+
+              |
+              v
+
+  ------------- --------------
+  Case Store +  
+  Event History 
+  PostgreSQL    
+
+  ------------- --------------
+
+              |
+              v
+
+  ----------------- --------------
+  Gap Detection     
+  Missing/overdue   
+  steps             
+
+  ----------------- --------------
+
+              |
+              v
+
+  ----------------- --------------
+  AI Assistance     
+  Layer Summarize,  
+  draft, explain No 
+  autonomous        
+  clinical |        
+  decision-making   
+
+  ----------------- --------------
+
+              |
+              v
+
+  ------------- --------------
+  Human Review  
+  Work Queue    
+  Approve /     
+  edit / reject 
+
+  ------------- --------------
+
+              |
+              v
+
+  ------------- --------------
+  Authorized    
+  Action Task,  
+  reminder,     
+  referral      
+  simulated or  
+  integrated    
+
+  ------------- --------------
+
+              |
+              v
+
+  ------------- --------------
+  Evidence +    
+  Status Update 
+  Audit log and 
+  next step     
+
+  ------------- --------------
+
+              |
+              v
+
+  ----------------------------
+  Closure Rules + Dashboard
+  Verify / remain open
+
+  ----------------------------
+
+Cross-cutting controls: authentication, role-based access, data
+minimization, input/output validation, auditability, error handling and
+human oversight.
+
+======================================================================
+6. AGENT DESIGN
+======================================================================
+
+Use a small number of clearly bounded AI capabilities. Keep workflow
+transitions and safety controls in deterministic code.
+
+A. GAP DETECTION COMPONENT Preferred implementation: deterministic rules
+first, with AI only if useful for unstructured notes.
+Responsibilities: - Check required workflow steps. - Compare timestamps
+with configured deadlines. - Identify unassigned, rejected or stalled
+cases. Output: - Case ID. - Missing step. - Rule that was triggered. -
+Due time and current owner. - Suggested queue category.
+
+B. CASE CONTEXT / SUMMARY AGENT Responsibilities: - Summarize the
+existing case timeline. - Explain which recorded facts support the
+summary. - Identify missing information rather than inventing it.
+Output: - Short case summary. - Confirmed facts. - Missing data. -
+Source event IDs or references. - Suggested next administrative task.
+
+C. COORDINATION AGENT Responsibilities: - Draft a reminder or referral
+follow-up from approved templates. - Suggest the correct operational
+queue using configured routing rules. - Prepare an escalation for staff
+review. Restrictions: - Do not send consequential messages without
+authorization. - Do not invent clinical facts or urgency. - Do not
+diagnose or select treatment.
+
+D. CLOSURE VERIFICATION Preferred implementation: deterministic
+validation, not an LLM decision. Responsibilities: - Check required
+evidence fields. - Check that required workflow stages are complete. -
+Check that the authorized closure decision is recorded. - Explain why
+closure is blocked. Output: - Eligible for authorized closure: yes/no. -
+Missing requirements. - Audit references.
+
+IMPORTANT ARCHITECTURE CHOICE For a hackathon, one orchestrator plus two
+AI capabilities and deterministic workflow rules may be more reliable
+than four independent autonomous agents. Use multiple agents only when
+the separation provides a testable benefit.
+
+======================================================================
+7. TECH STACK — RECOMMENDED
+======================================================================
+
+FRONTEND - React.js + TypeScript. - A component library such as Fluent
+UI, if useful. - Dashboard charts for case status, overdue work and
+resolution times. - Case detail page with timeline, next action, owner
+and audit events. - Human review panel for AI-generated drafts.
+
+BACKEND - Java + Spring Boot REST API. - Spring Security for
+authentication and authorization. - Bean Validation for request
+validation. - A workflow service for state transitions, due dates and
+closure requirements. - An AI orchestration service isolated behind an
+interface. - OpenAPI/Swagger for API documentation.
+
+AI AND AZURE - Microsoft Foundry / Foundry Agent Service, subject to
+service and regional availability. - A suitable deployed model for
+summarization and draft generation. - Azure AI Search only if grounded
+retrieval from approved documents is required. - Azure Key Vault for
+secrets. - Azure Monitor / Application Insights for telemetry, if
+available. - Azure App Service or another approved hosting option for
+deployment.
+
+DATA - PostgreSQL for cases, tasks, events and audit records. -
+Synthetic data generator or seeded JSON fixtures for the demo. -
+Optional blob storage for non-sensitive reference documents.
+
+WORKFLOW AND INTEGRATION - Spring Boot scheduler or a queue/event
+mechanism for due-time checks. - n8n is optional for demonstrating
+external workflow automation. - MCP is optional; use it only if an agent
+genuinely needs a standardized tool interface. - FHIR integration is a
+later extension, not a prerequisite for a convincing prototype.
+
+SUGGESTED DEPLOYMENT React frontend -> Spring Boot API -> PostgreSQL ->
+AI service / Microsoft Foundry -> Workflow scheduler or queue -> Audit
+and telemetry Azure-hosted components can be added incrementally. Avoid
+promising services that have not been provisioned or tested.
+
+======================================================================
+8. DATA MODEL
+======================================================================
+
+CASE - case_id (UUID or generated ID) - synthetic_patient_id -
+source_system - result_category (configured, not a diagnosis generated
+by the model) - received_at - current_status - current_owner_id -
+next_action_type - next_action_due_at - closure_status - created_at -
+updated_at
+
+CASE_EVENT - event_id - case_id - event_type - event_timestamp -
+actor_id or system_actor - source - structured_details - correlation_id
+
+TASK - task_id - case_id - task_type - assigned_owner_id - due_at -
+status - created_at - completed_at - completion_evidence_reference
+
+REFERRAL - referral_id - case_id - sending_provider_id -
+receiving_provider_id - sent_at - acceptance_status - accepted_at -
+appointment_status - outcome_status
+
+COMMUNICATION - communication_id - case_id - channel - template_id -
+approval_status - approved_by - sent_at - delivery_status -
+acknowledgement_status
+
+AUDIT_EVENT - audit_id - case_id - actor_id - action - timestamp -
+before_state - after_state - reason - correlation_id
+
+Use role-based access and data minimization. In the prototype, use
+synthetic identifiers and fictional records, not real patient names or
+contact details.
+
+======================================================================
+9. EXAMPLE CASE STATE MODEL
+======================================================================
+
+RESULT_RECEIVED | v NOTIFICATION_PENDING -> NOTIFICATION_SENT | | | v |
+ACKNOWLEDGEMENT_PENDING | | | v +—————–> CLINICAL_REVIEW_PENDING | v
+ACTION_DEFINED | +————+————-+ | | v v CONFIRMATION_PENDING REFERRAL_SENT
+| | v v CLINICAL_OUTCOME REFERRAL_ACCEPTED | | +————+————-+ | v
+FOLLOW_UP / OUTCOME | v CLOSURE REQUIREMENTS | +————+————-+ | | v v
+EVIDENCE MISSING AUTHORIZED CLOSURE | | v v OPEN_ACTION_REQUIRED CLOSED
+
+This is an illustrative state model. Real pathways vary by screening
+program and approved clinical policy. Rejected referrals, failed
+delivery, missed appointments, and new information should create
+explicit exception paths rather than silently advancing the case.
+
+======================================================================
+10. API ENDPOINT IDEAS
+======================================================================
+
+POST /api/cases Create a case from a validated synthetic screening
+event.
+
+GET /api/cases List cases with filters for status, owner, overdue flag
+and source.
+
+GET /api/cases/{caseId} Return case details and current state.
+
+GET /api/cases/{caseId}/timeline Return ordered case events.
+
+POST /api/cases/{caseId}/tasks Create a follow-up task.
+
+PATCH /api/tasks/{taskId} Update task status or owner with authorization
+checks.
+
+POST /api/cases/{caseId}/ai-summary Generate an AI-assisted summary from
+authorized case context.
+
+POST /api/cases/{caseId}/draft-communication Create a draft for human
+review; do not send automatically.
+
+POST /api/drafts/{draftId}/approve Record authorized approval and
+trigger only the permitted action.
+
+POST /api/cases/{caseId}/closure-check Run deterministic closure
+validation.
+
+POST /api/cases/{caseId}/close Close only when required evidence and
+authorized approval are present.
+
+GET /api/analytics/summary Return operational metrics.
+
+All write endpoints need authentication, authorization, input
+validation, audit logging, and idempotency where duplicate events or
+requests are possible.
+
+======================================================================
+11. UI / UX — WHERE TO DESIGN IT
+======================================================================
+
+DESIGN THE PRODUCT IN FOUR PRIMARY SCREENS
+
+SCREEN 1 — OPERATIONS DASHBOARD Purpose: Help coordinators immediately
+see where attention is needed. Include: - Open cases. - Overdue
+actions. - Unassigned cases. - Referrals awaiting acceptance. - Cases
+blocked from closure. - Filters by team, status, date and stage. - A
+queue sorted by rule-based priority and due time. Avoid relying on a
+large AI-generated risk score with no explanation.
+
+SCREEN 2 — CASE DETAIL / JOURNEY TIMELINE Purpose: Show the full history
+of one case. Include: - Case identifier and current status. - Timeline
+of result, communication, acknowledgement, consultation, referral and
+outcome. - Current owner and next action. - Due date and reason a case
+is flagged. - Evidence references and audit history. - Visible missing
+steps.
+
+SCREEN 3 — HUMAN REVIEW WORKSPACE Purpose: Let staff review AI
+assistance safely. Include: - AI summary and supporting case facts. -
+Missing information. - Draft reminder or referral follow-up. - Edit,
+approve and reject controls. - Clear indication that the text is
+AI-generated. - Audit event for the decision.
+
+SCREEN 4 — ANALYTICS / CLOSURE REPORT Purpose: Show operational
+performance. Include: - Time between key workflow stages. - Referral
+acceptance and completion. - Overdue cases by stage. - Cases with clear
+ownership. - Closure evidence completeness. - Delay reasons and case
+drop-off points.
+
+OPTIONAL SCREEN 5 — PATIENT COMMUNICATION PREVIEW Show plain-language,
+accessible draft communications and available language options. For the
+prototype, display drafts only or simulate sending. Never use real
+patient data.
+
+DESIGN TOOLS - Figma: best for wireframes, visual design and clickable
+UI prototypes. - React + TypeScript: best for implementing the working
+interface. - Microsoft Fluent UI: optional design system for a
+Microsoft-aligned interface. - Mermaid: useful for architecture and
+workflow diagrams in documentation. - diagrams.net (draw.io): useful for
+architecture diagrams in a presentation.
+
+RECOMMENDED WORKFLOW 1. Sketch the four screens in Figma or on paper. 2.
+Define the case states and event model. 3. Build the React dashboard and
+case timeline using mock JSON data. 4. Build the Spring Boot APIs and
+PostgreSQL schema. 5. Connect the workflow rules. 6. Add AI
+summarization and draft generation. 7. Add approval, audit, and closure
+checks. 8. Deploy and test the complete demo journey.
+
+======================================================================
+12. METRICS AND TESTING
+======================================================================
+
+Use a labeled synthetic test dataset. Include successful cases and edge
+cases.
+
+Test scenarios: - Notification delivery fails. - Notification is
+delivered but acknowledgement is absent. - Case has no owner. - Referral
+is rejected. - Referral is sent but never accepted. - Appointment is
+missed or its outcome is unknown. - Required closure evidence is
+missing. - Duplicate result event arrives. - AI produces an unsupported
+statement. - Unauthorized user attempts to approve or close a case. -
+Workflow deadline changes. - A late event arrives after a case changes
+state.
+
+Measure: - Gap detection precision = true detected gaps / all detected
+gaps. - Gap detection recall = true detected gaps / all labeled actual
+gaps. - Ownership coverage = open cases with an assigned owner / all
+open cases. - Closure completeness = closed cases satisfying required
+evidence checks / all closed cases. - Referral completion = referrals
+reaching the configured completed state / referrals due for
+completion. - Processing time for a fixed synthetic workload. - AI
+summary factuality against the source case record.
+
+Report actual measured results. Do not claim improved clinical outcomes
+from a synthetic demonstration.
+
+======================================================================
+13. SECURITY, PRIVACY AND RESPONSIBLE AI
+======================================================================
+
+-   Use synthetic patient data throughout the hackathon unless an
+    approved, secure data arrangement exists.
+-   Apply role-based access to coordinators, clinicians and
+    administrators.
+-   Do not place secrets or API keys in frontend code or source control.
+-   Keep sensitive data out of logs and model prompts wherever possible.
+-   Validate every AI output against a schema and authorized source
+    data.
+-   Treat case notes and retrieved documents as untrusted input.
+-   Do not allow a model to change ownership, send a message, make a
+    clinical decision or close a case without the required deterministic
+    controls and authorization.
+-   Record who approved or rejected a draft and when.
+-   Display uncertainty and missing information.
+-   Define configurable deadlines with the appropriate domain experts.
+-   Make clinical urgency and treatment decisions the responsibility of
+    qualified professionals.
+-   Ensure case closure is evidence-based and authorized.
+
+======================================================================
+14. BUILD PLAN
+======================================================================
+
+PHASE 1 — DEFINE - Confirm the challenge requirements. - Define one
+fictional screening workflow. - Draw the case-state diagram. - Agree on
+closure criteria and ownership rules. - Create 20–50 synthetic cases,
+including edge cases.
+
+PHASE 2 — BUILD THE CORE - Implement the PostgreSQL schema. - Build
+case, event and task APIs in Spring Boot. - Implement state transitions
+and due-date rules. - Build the React dashboard and case timeline. -
+Demonstrate overdue and unassigned work without AI first.
+
+PHASE 3 — ADD AI - Connect the backend to an available Azure model or
+Foundry agent. - Add structured case summaries. - Add grounded draft
+communication. - Add input/output validation and human review. - Compare
+model output with source facts.
+
+PHASE 4 — CLOSE THE LOOP - Add simulated referral hand-offs. - Track
+acceptance, appointment and outcome. - Enforce closure requirements. -
+Add audit history and metrics.
+
+PHASE 5 — TEST AND PRESENT - Run all edge-case scenarios. - Measure
+performance using the synthetic dataset. - Deploy the application if
+time and cloud access permit. - Record a demo video under three
+minutes. - Complete the official hackathon PowerPoint template and
+export it to PDF.
+
+For a short hackathon, prioritize a single end-to-end path with
+convincing exception handling rather than a large set of incomplete
+features.
+
+======================================================================
+15. THREE-MINUTE DEMO SCRIPT
+======================================================================
+
+0:00–0:20 — THE PROBLEM Explain that a screening result has value only
+when appropriate follow-up is completed. Show the dashboard and the
+visibility gap.
+
+0:20–0:50 — DETECT A GAP Open a fictional case whose notification
+acknowledgement or referral acceptance is overdue. Show the missing
+step, due date, and responsible owner.
+
+0:50–1:20 — AI ASSISTANCE Open the AI-generated case summary. Show the
+source facts it used and the draft follow-up message. Edit or approve
+the draft as an authorized user.
+
+1:20–1:50 — CROSS-PROVIDER HAND-OFF Simulate a referral being sent and
+then accepted, rejected, or stalled. Show how the state and next owner
+update.
+
+1:50–2:20 — CLOSURE SAFEGUARD Attempt to close a case while evidence is
+missing. Show the system blocking closure and explaining the missing
+requirement. Add the required synthetic evidence and demonstrate
+authorized closure.
+
+2:20–2:45 — MEASURABLE OUTCOME Show overdue cases, ownership coverage,
+referral status and closure completeness. Clearly label metrics as
+synthetic test results.
+
+2:45–3:00 — VALUE Summarize how CareLoop AI makes follow-up gaps
+visible, assigns responsibility, supports staff with AI, and records
+evidence through closure.
+
+======================================================================
+16. POWERPOINT / SUBMISSION DECK STRUCTURE
+======================================================================
+
+Use the hackathon’s official reference PowerPoint template and preserve
+its required sections. Suggested content to map into the provided
+template:
+
+1.  Project title and one-line pitch.
+2.  Problem statement and why screening follow-up fails.
+3.  Target users and end-to-end use case.
+4.  Proposed solution and key differentiator.
+5.  Architecture and technology stack.
+6.  Workflow / state diagram.
+7.  AI agent roles and human oversight.
+8.  UI mockups or screenshots.
+9.  Evaluation approach and measured prototype results.
+10. Privacy, security, safety and limitations.
+11. Roadmap and potential impact.
+12. Demo link and team details, as required by the template.
+
+Do not omit or replace mandatory template sections. If the template uses
+different headings, map the content to its exact structure.
+
+======================================================================
+17. FINAL RECOMMENDATION
+======================================================================
+
+Build CareLoop AI as a workflow-first application with AI assistance,
+not as an autonomous clinical agent.
+
+The strongest demonstration is: 1. A screening case enters the system.
+2. A required follow-up becomes overdue. 3. The system identifies the
+missing step and owner. 4. AI summarizes the case and drafts a next
+action. 5. A human reviews and approves the action. 6. Referral and
+follow-up statuses are recorded. 7. Closure is blocked until required
+evidence is present. 8. The dashboard measures the final workflow
+outcome.
+
+This creates a clear connection between the official challenge, the
+technology, the user experience, and measurable evidence.
+
+END OF DOCUMENT
