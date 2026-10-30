@@ -1,0 +1,105 @@
+# Auth0 tenant configuration for Jeevora, for the Auth0 Deploy CLI (a0deploy).
+#
+#   npm i -g auth0-deploy-cli
+#   AUTH0_DOMAIN=TENANT.eu.auth0.com AUTH0_CLIENT_ID=... AUTH0_CLIENT_SECRET=... \
+#   AUTH0_KEYWORD_REPLACE_MAPPINGS='{"API_IDENTIFIER":"https://api.jeevora.example.org","WEB_ORIGIN":"https://jeevora.example.org","ACTION_NAMESPACE":"https://jeevora.example.org/"}' \
+#   a0deploy import --config_file infra/auth0/config.json --input_file infra/auth0/tenant.yaml
+#
+# (config.json is the CLI's own settings file with AUTH0_ALLOW_DELETE=false; keep it out of the repository with the
+# deploy credentials.) NOT yet applied to a real tenant: on the first run use `a0deploy export` afterwards and diff.
+# The API, its roles, the SPA and the Action are described here; people and their organisations are not (see README).
+
+resourceServers:
+  - name: Jeevora API
+    identifier: "##API_IDENTIFIER##"
+    signing_alg: RS256
+    token_lifetime: 300            # seconds: short-lived access tokens, no refresh tokens for the web app
+    token_lifetime_for_web: 300
+    allow_offline_access: false
+    skip_consent_for_verifiable_first_party_clients: true
+    enforce_policies: false
+
+roles:
+  - name: coordinator
+    description: Care coordinator
+  - name: clinician
+    description: Clinician
+  - name: admin
+    description: Administrator (teams, users, closure overrides, audit verification)
+  - name: auditor
+    description: Read-only access to cases and the audit trail
+  - name: integration
+    description: Machine identity for result feeds and referral systems
+
+clients:
+  - name: Jeevora web
+    app_type: spa
+    is_first_party: true
+    oidc_conformant: true
+    token_endpoint_auth_method: none          # public client: Authorization Code with PKCE, no client secret
+    grant_types:
+      - authorization_code
+    callbacks:
+      - "##WEB_ORIGIN##/"
+    allowed_logout_urls:
+      - "##WEB_ORIGIN##/"
+    web_origins:
+      - "##WEB_ORIGIN##"
+    allowed_origins:
+      - "##WEB_ORIGIN##"
+    jwt_configuration:
+      alg: RS256
+      lifetime_in_seconds: 300
+    refresh_token:
+      rotation_type: non-rotating
+      expiration_type: non-expiring
+      leeway: 0
+      token_lifetime: 0
+      infinite_token_lifetime: false
+      infinite_idle_token_lifetime: false
+    # No refresh token is issued (offline_access is not allowed on the API): an expired session signs in again.
+
+  # One machine client per source system. Its organisation and role are fixed here, so a stolen feed credential can
+  # only ever act for that organisation with the INTEGRATION role. Copy the block for each system.
+  - name: Jeevora result feed (example)
+    app_type: non_interactive
+    is_first_party: true
+    grant_types:
+      - client_credentials
+    token_endpoint_auth_method: client_secret_basic
+    client_metadata:
+      jeevora_org: default
+      jeevora_roles: integration
+
+clientGrants:
+  - client_id: Jeevora result feed (example)
+    audience: "##API_IDENTIFIER##"
+    scope: []
+
+actions:
+  - name: add-jeevora-claims
+    code: ./actions/add-jeevora-claims.js
+    runtime: node18
+    status: built
+    deployed: true
+    secrets:
+      - name: NAMESPACE
+        value: "##ACTION_NAMESPACE##"
+    supported_triggers:
+      - id: post-login
+        version: v3
+      - id: credentials-exchange
+        version: v1
+
+triggers:
+  post-login:
+    - action_name: add-jeevora-claims
+  credentials-exchange:
+    - action_name: add-jeevora-claims
+
+tenant:
+  friendly_name: Jeevora
+  flags:
+    enable_client_connections: false
+  session_lifetime: 8             # hours
+  idle_session_lifetime: 1

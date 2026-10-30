@@ -1,0 +1,39 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: jeevora
+      POSTGRES_USER: jeevora
+      POSTGRES_PASSWORD: ${JEEVORA_DB_PASSWORD:-jeevora-local-dev}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jeevora -d jeevora"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - jeevora-pgdata:/var/lib/postgresql/data
+
+  # Local demo stack only: demo credentials, synthetic seed data, in-process worker. See docker-compose.prod.yml.
+  backend:
+    build: ./backend
+    environment:
+      JEEVORA_ENVIRONMENT: local
+      JEEVORA_DATABASE_URL: postgresql+psycopg://jeevora:${JEEVORA_DB_PASSWORD:-jeevora-local-dev}@db:5432/jeevora
+      JEEVORA_DEMO_PASSWORD: ${JEEVORA_DEMO_PASSWORD:-jeevora-demo}
+      # Only the web container can reach this port; trusting its X-Forwarded-For lets rate limits see real clients.
+      FORWARDED_ALLOW_IPS: "*"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "5173:8080"
+
+volumes:
+  jeevora-pgdata:

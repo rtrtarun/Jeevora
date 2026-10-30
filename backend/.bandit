@@ -1,0 +1,3 @@
+[bandit]
+# Application and migration code are both scanned. A finding that is a false positive carries an inline
+# `# nosec <id>` with the reason next to it (see migrations/versions/0003_pathway_a_v2.py).

@@ -1,0 +1,37 @@
+title = "Jeevora gitleaks configuration"
+
+[extend]
+useDefault = true
+
+# Only values that are public, fictional demo credentials are allowlisted. Anything else is a finding.
+[[allowlists]]
+description = "Local demo sign-in in the `check-demo` recipe: the documented fictional demo user and default demo password"
+condition = "AND"
+paths = ['''(^|/)justfile$''']
+regexes = ['''coordinator1:\$\{JEEVORA_DEMO_PASSWORD:-jeevora-demo\}''']
+
+[[allowlists]]
+description = "Fake token-shaped canary that the log-redaction test feeds to the redactor to prove tokens are removed"
+paths = ['''(^|/)backend/tests/integration/test_log_redaction\.py$''']
+
+[[allowlists]]
+description = "Dummy unsigned tokens in the abuse-case tests, built to be refused"
+paths = ['''(^|/)backend/tests/security/test_abuse_cases\.py$''']
+
+[[allowlists]]
+description = "Placeholder variable names in the Auth0 runbook example command"
+paths = ['''(^|/)infra/auth0/README\.md$''']
+
+[[allowlists]]
+description = "Generated or vendored content that is git-ignored; matters only for scans of a working tree without git history"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)\.venv/''',
+  '''(^|/)dist/''',
+  '''(^|/)backend/target/''',
+  '''(^|/)\.scan-out/''',
+  '''(^|/)\.security/''',
+  '''(^|/)\.pytest_cache/''',
+  '''(^|/)\.mypy_cache/''',
+  '''(^|/)\.ruff_cache/''',
+]

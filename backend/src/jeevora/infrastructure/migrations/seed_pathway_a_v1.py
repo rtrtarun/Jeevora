@@ -1,0 +1,83 @@
+"""Frozen snapshot of workflow definition `pathway-a` version 1, as seeded by migration 0002.
+
+Migrations must not import live application code: a later change to `workflows/policy.py` would silently change what an
+old migration does. A test (`tests/integration/test_workflow_definition_seed.py`) keeps this snapshot and the
+code policy identical until the policy is loaded from the database.
+"""
+
+DEFINITION_CODE = "pathway-a"
+DEFINITION_VERSION = 1
+
+# (status, owner_role, next_action_type, sla_hours, auto_next, auto_reason, terminal)
+STAGES = (
+    ('RESULT_RECEIVED', None, None, None, 'NOTIFICATION_PENDING', None, False),
+    ('NOTIFICATION_PENDING', 'COORDINATOR', 'SEND_NOTIFICATION', 24, None, None, False),
+    ('NOTIFICATION_SENT', None, None, None, 'ACKNOWLEDGEMENT_PENDING', None, False),
+    ('NOTIFICATION_FAILED', 'COORDINATOR', 'RETRY_NOTIFICATION', 8, None, None, False),
+    ('ACKNOWLEDGEMENT_PENDING', 'COORDINATOR', 'RECORD_ACKNOWLEDGEMENT', 72, None, None, False),
+    ('ACKNOWLEDGED', None, None, None, 'CLINICAL_REVIEW_PENDING', None, False),
+    ('CLINICAL_REVIEW_PENDING', 'CLINICIAN', 'RECORD_CLINICAL_DECISION', 48, None, None, False),
+    ('ACTION_DEFINED', 'COORDINATOR', 'CREATE_REFERRAL', 24, None, None, False),
+    ('CONFIRMATION_PENDING', 'COORDINATOR', 'RECORD_CONFIRMATION', 72, None, None, False),
+    ('REFERRAL_SENT', 'COORDINATOR', 'AWAIT_REFERRAL_RESPONSE', 72, None, None, False),
+    ('REFERRAL_ACCEPTED', None, None, None, 'APPOINTMENT_PENDING', None, False),
+    ('REFERRAL_REJECTED', None, None, None, 'OPEN_ACTION_REQUIRED', (
+        'Referral rejected by receiving provider; re-referral or alternative path required'
+    ), False),
+    ('REFERRAL_STALLED', None, None, None, 'OPEN_ACTION_REQUIRED', 'Referral stalled: no response by due date', False),
+    ('APPOINTMENT_PENDING', 'COORDINATOR', 'AWAIT_APPOINTMENT_OUTCOME', 336, None, None, False),
+    ('APPOINTMENT_COMPLETED', None, None, None, 'CLOSURE_REVIEW_PENDING', None, False),
+    ('FOLLOW_UP_REQUIRED', 'COORDINATOR', 'RECORD_FOLLOW_UP', 168, None, None, False),
+    ('OPEN_ACTION_REQUIRED', 'COORDINATOR', 'RESOLVE_EXCEPTION', 24, None, None, False),
+    ('CLOSURE_REVIEW_PENDING', 'CLINICIAN', 'REVIEW_CLOSURE', 24, None, None, False),
+    ('CLOSED', None, None, None, None, None, True),
+)  # fmt: skip
+
+# (from_status, to_status)
+TRANSITIONS = (
+    ('RESULT_RECEIVED', 'NOTIFICATION_PENDING'),
+    ('NOTIFICATION_PENDING', 'NOTIFICATION_FAILED'),
+    ('NOTIFICATION_PENDING', 'NOTIFICATION_SENT'),
+    ('NOTIFICATION_SENT', 'ACKNOWLEDGEMENT_PENDING'),
+    ('NOTIFICATION_FAILED', 'NOTIFICATION_PENDING'),
+    ('NOTIFICATION_FAILED', 'OPEN_ACTION_REQUIRED'),
+    ('ACKNOWLEDGEMENT_PENDING', 'ACKNOWLEDGED'),
+    ('ACKNOWLEDGEMENT_PENDING', 'OPEN_ACTION_REQUIRED'),
+    ('ACKNOWLEDGED', 'CLINICAL_REVIEW_PENDING'),
+    ('CLINICAL_REVIEW_PENDING', 'ACTION_DEFINED'),
+    ('ACTION_DEFINED', 'CONFIRMATION_PENDING'),
+    ('ACTION_DEFINED', 'REFERRAL_SENT'),
+    ('CONFIRMATION_PENDING', 'FOLLOW_UP_REQUIRED'),
+    ('REFERRAL_SENT', 'REFERRAL_ACCEPTED'),
+    ('REFERRAL_SENT', 'REFERRAL_REJECTED'),
+    ('REFERRAL_SENT', 'REFERRAL_STALLED'),
+    ('REFERRAL_ACCEPTED', 'APPOINTMENT_PENDING'),
+    ('REFERRAL_REJECTED', 'OPEN_ACTION_REQUIRED'),
+    ('REFERRAL_STALLED', 'OPEN_ACTION_REQUIRED'),
+    ('APPOINTMENT_PENDING', 'APPOINTMENT_COMPLETED'),
+    ('APPOINTMENT_PENDING', 'FOLLOW_UP_REQUIRED'),
+    ('APPOINTMENT_COMPLETED', 'CLOSURE_REVIEW_PENDING'),
+    ('FOLLOW_UP_REQUIRED', 'CLOSURE_REVIEW_PENDING'),
+    ('OPEN_ACTION_REQUIRED', 'ACKNOWLEDGED'),
+    ('OPEN_ACTION_REQUIRED', 'ACKNOWLEDGEMENT_PENDING'),
+    ('OPEN_ACTION_REQUIRED', 'APPOINTMENT_PENDING'),
+    ('OPEN_ACTION_REQUIRED', 'CLINICAL_REVIEW_PENDING'),
+    ('OPEN_ACTION_REQUIRED', 'CLOSURE_REVIEW_PENDING'),
+    ('OPEN_ACTION_REQUIRED', 'FOLLOW_UP_REQUIRED'),
+    ('OPEN_ACTION_REQUIRED', 'NOTIFICATION_PENDING'),
+    ('OPEN_ACTION_REQUIRED', 'REFERRAL_SENT'),
+    ('CLOSURE_REVIEW_PENDING', 'CLOSED'),
+    ('CLOSURE_REVIEW_PENDING', 'OPEN_ACTION_REQUIRED'),
+)  # fmt: skip
+
+# (pathway or 'ALL' for the baseline, evidence_type)
+EVIDENCE = (
+    ('ALL', 'NOTIFICATION_DELIVERED'),
+    ('ALL', 'ACKNOWLEDGEMENT'),
+    ('ALL', 'CLINICAL_DECISION'),
+    ('REFERRAL', 'REFERRAL_ACCEPTED'),
+    ('REFERRAL', 'APPOINTMENT_ATTENDED'),
+    ('REFERRAL', 'OUTCOME_RECEIVED'),
+    ('CONFIRMATION', 'PATIENT_CONFIRMATION'),
+    ('CONFIRMATION', 'FOLLOW_UP_COMPLETED'),
+)  # fmt: skip

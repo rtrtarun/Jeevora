@@ -1,0 +1,12 @@
+{
+  "AUTH0_DOMAIN": "YOUR-TENANT.eu.auth0.com",
+  "AUTH0_CLIENT_ID": "set-from-the-environment-not-here",
+  "AUTH0_CLIENT_SECRET": "set-from-the-environment-not-here",
+  "AUTH0_INPUT_FILE": "infra/auth0/tenant.yaml",
+  "AUTH0_ALLOW_DELETE": false,
+  "AUTH0_KEYWORD_REPLACE_MAPPINGS": {
+    "API_IDENTIFIER": "https://api.jeevora.example.org",
+    "WEB_ORIGIN": "https://jeevora.example.org",
+    "ACTION_NAMESPACE": "https://jeevora.example.org/"
+  }
+}

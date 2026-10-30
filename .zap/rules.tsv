@@ -1,0 +1,41 @@
+# ZAP triage rules for the `dast` job in .github/workflows/ci.yml.
+# Format: <rule id> <TAB> <IGNORE|WARN|FAIL> <TAB> <rule name>. Exit code 1 (any FAIL) fails the job; WARN is reported only.
+# Every IGNORE has a reason above it. WARN with "OPEN" is a real finding waiting for a fix: change it to FAIL once fixed.
+# Triaged against ZAP 2.17 (ghcr.io/zaproxy/zaproxy:stable): API scan of the OpenAPI document and baseline scan of the web app.
+
+# --- Accepted / false positives (IGNORE) ---
+
+# The scan itself injects a demo user's Basic Authorization header, so ZAP "captures" credentials it sent. Demo sign-in
+# exists only for the local/CI stack; production refuses demo auth and uses OIDC bearer tokens (Settings.validate_for_environment).
+10105	IGNORE	(Authentication Credentials Captured)
+
+# 4xx answers to fuzzed path/body values are the API correctly refusing bad input; informational only.
+100000	IGNORE	(A Client Error response code was returned by the server)
+
+# Informational: the app is a single-page application, which is expected.
+10109	IGNORE	(Modern Web Application)
+
+# Informational: content-hashed static assets under /assets are meant to be cached; API responses already send Cache-Control: no-store.
+10049	IGNORE	(Storable and Cacheable Content / Non-Storable Content)
+
+# --- Findings fixed in P1 (FAIL): CSP, Server version, Permissions-Policy. Re-run `dast` to confirm on a runner. ---
+
+10038	FAIL	(Content Security Policy (CSP) Header Not Set)
+10036	FAIL	(Server Leaks Version Information via "Server" HTTP Response Header Field)
+10063	FAIL	(Permissions Policy Header Not Set)
+
+# Cross-origin isolation headers: CORP and COOP and COEP are sent by the web container, CORP by the API.
+90004	FAIL	(Cross-Origin-Resource/Opener/Embedder-Policy Header Missing or Invalid)
+
+# --- Regression gates (FAIL): these are clean today, so any new alert breaks the job ---
+10020	FAIL	(Anti-clickjacking Header)
+10021	FAIL	(X-Content-Type-Options Header Missing)
+10037	FAIL	(Server Leaks Information via "X-Powered-By" HTTP Response Header Field(s))
+10010	FAIL	(Cookie No HttpOnly Flag)
+10011	FAIL	(Cookie Without Secure Flag)
+10054	FAIL	(Cookie without SameSite Attribute)
+10098	FAIL	(Cross-Domain Misconfiguration)
+10023	FAIL	(Information Disclosure - Debug Error Messages)
+10024	FAIL	(Information Disclosure - Sensitive Information in URL)
+10017	FAIL	(Cross-Domain JavaScript Source File Inclusion)
+90022	FAIL	(Application Error Disclosure)

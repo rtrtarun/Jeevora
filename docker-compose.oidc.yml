@@ -1,0 +1,14 @@
+# Local OAuth2 test: demo stack with the API in OIDC mode, trusting the dev identity provider on the host.
+#   just dev-idp 0.0.0.0   (terminal 1: tests/support/fake_idp.py on http://localhost:9000)
+#   just up-oidc      (terminal 2)
+# Never use the dev identity provider outside local development.
+services:
+  backend:
+    environment:
+      JEEVORA_AUTH_MODE: oidc
+      JEEVORA_OIDC_ISSUER: http://localhost:9000
+      JEEVORA_OIDC_AUDIENCE: jeevora-api
+      JEEVORA_OIDC_JWKS_URL: http://host.docker.internal:9000/jwks.json
+      JEEVORA_OIDC_CLIENT_ID: jeevora-web
+    # host.docker.internal is provided by Docker Desktop and Rancher Desktop; on Linux add:
+    #   extra_hosts: ["host.docker.internal:host-gateway"]

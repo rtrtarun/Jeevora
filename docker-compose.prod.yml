@@ -1,0 +1,61 @@
+# Production-style stack. The database is an external managed PostgreSQL; all configuration comes from
+# .env.production (never committed). Release order: `just prod-migrate`, then `just prod-deploy`.
+# Separate project name so `down` here can never remove the local demo stack (and vice versa).
+name: jeevora-prod
+
+x-backend: &backend
+  image: ${REGISTRY:-}jeevora-api:${TAG:-dev}
+  env_file: .env.production
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  # One-shot release step: applies Alembic migrations, then exits.
+  migrate:
+    <<: *backend
+    environment:
+      # Each service fetches only the secrets it needs: the API never holds the migrator's credentials.
+      JEEVORA_KEYVAULT_SECRETS: '{"migrate_database_url":"${KV_SECRET_MIGRATE_DB_URL:-jeevora-migrate-database-url}"}'
+    command: ["jeevora-migrate"]
+    restart: "no"
+    healthcheck: { disable: true }
+    profiles: ["release"]
+
+  api:
+    <<: *backend
+    environment:
+      # Only the reverse proxy / frontend container can reach this port, so trusting its forwarded headers is safe.
+      FORWARDED_ALLOW_IPS: "*"
+      JEEVORA_KEYVAULT_SECRETS: '{"database_url":"${KV_SECRET_APP_DB_URL:-jeevora-app-database-url}","audit_chain_key":"${KV_SECRET_AUDIT_KEY:-jeevora-audit-chain-key}"}'
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      start_period: 20s
+      retries: 5
+    ports:
+      # Loopback only: for `just prod-check` on the host. Public traffic enters through the frontend/load balancer.
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    networks:
+      default:
+        aliases: [backend]
+
+  # Deadline and escalation worker; replicas are safe (PostgreSQL advisory lock).
+  worker:
+    <<: *backend
+    environment:
+      JEEVORA_KEYVAULT_SECRETS: '{"worker_database_url":"${KV_SECRET_WORKER_DB_URL:-jeevora-worker-database-url}","audit_chain_key":"${KV_SECRET_AUDIT_KEY:-jeevora-audit-chain-key}"}'
+    command: ["jeevora-worker"]
+    healthcheck: { disable: true }
+
+  frontend:
+    image: ${REGISTRY:-}jeevora-web:${TAG:-dev}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8081}:8080"
