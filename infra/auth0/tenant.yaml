@@ -98,6 +98,8 @@ actions:
     secrets:
       - name: NAMESPACE
         value: "##ACTION_NAMESPACE##"
+      - name: API_IDENTIFIER
+        value: "##API_IDENTIFIER##"
     supported_triggers:
       - id: credentials-exchange
         version: v2

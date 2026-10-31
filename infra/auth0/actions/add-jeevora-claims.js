@@ -52,6 +52,12 @@ exports.onExecutePostLogin = async (event, api) => {
  */
 exports.onExecuteCredentialsExchange = async (event, api) => {
   const ns = event.secrets.NAMESPACE;
+  // Tokens for any other API (notably the Auth0 Management API used by the deploy CLI) are none of our business.
+  const audience = event.secrets.API_IDENTIFIER;
+  const requested = event.resource_server && event.resource_server.identifier;
+  if (audience && requested && requested !== audience) {
+    return;
+  }
   const meta = (event.client && event.client.metadata) || {};
   const org = meta.jeevora_org;
   const roles = jeevoraRoles(String(meta.jeevora_roles || '').split(','));
