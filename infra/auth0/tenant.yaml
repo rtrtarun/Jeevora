@@ -52,9 +52,10 @@ clients:
       lifetime_in_seconds: 300
     refresh_token:
       rotation_type: non-rotating
-      expiration_type: non-expiring
+      expiration_type: expiring
       leeway: 0
-      token_lifetime: 0
+      token_lifetime: 3600
+      idle_token_lifetime: 1800
       infinite_token_lifetime: false
       infinite_idle_token_lifetime: false
     # No refresh token is issued (offline_access is not allowed on the API): an expired session signs in again.
@@ -77,6 +78,7 @@ clientGrants:
     scope: []
 
 actions:
+  # Auth0 allows one trigger per Action, so the same file is deployed twice: each trigger runs only its own export.
   - name: add-jeevora-claims
     code: ./actions/add-jeevora-claims.js
     runtime: node18
@@ -88,14 +90,23 @@ actions:
     supported_triggers:
       - id: post-login
         version: v3
+  - name: add-jeevora-claims-m2m
+    code: ./actions/add-jeevora-claims.js
+    runtime: node18
+    status: built
+    deployed: true
+    secrets:
+      - name: NAMESPACE
+        value: "##ACTION_NAMESPACE##"
+    supported_triggers:
       - id: credentials-exchange
-        version: v1
+        version: v2
 
 triggers:
   post-login:
     - action_name: add-jeevora-claims
   credentials-exchange:
-    - action_name: add-jeevora-claims
+    - action_name: add-jeevora-claims-m2m
 
 tenant:
   friendly_name: Jeevora
