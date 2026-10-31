@@ -57,3 +57,11 @@ test('a service client without Jeevora metadata gets no token', async () => {
   await action.onExecuteCredentialsExchange(h.event, h.api);
   assert.ok(h.denied());
 });
+
+test('a token for another API (e.g. the Management API) is left alone', async () => {
+  const h = harness({ client: { client_id: 'deploy', metadata: {} }, resource_server: { identifier: 'https://t.auth0.com/api/v2/' } });
+  h.event.secrets.API_IDENTIFIER = 'http://localhost:8080';
+  await action.onExecuteCredentialsExchange(h.event, h.api);
+  assert.equal(h.denied(), null);
+  assert.deepEqual(h.claims, {});
+});
