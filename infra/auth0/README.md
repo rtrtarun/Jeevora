@@ -21,6 +21,23 @@ API settings that match: `JEEVORA_OIDC_ROLES_CLAIM=<ns>roles`, `JEEVORA_OIDC_USE
 (`403 UNKNOWN_ORGANISATION`) and a token can never move an existing user to another organisation
 (`403 ORGANISATION_MISMATCH`).
 
+## Test accounts (local development tenant)
+
+Dummy accounts for trying the sign-in locally against the development tenant `rtrtarun.us.auth0.com`
+(API `http://localhost:8080`, web `http://localhost:5173`). Synthetic data only; the accounts are only useful with a
+locally running stack, so do not reuse these passwords anywhere.
+
+| E-mail | Password | Role | Expected result |
+|---|---|---|---|
+| `coordinator@jeevora.test` | `OZAxjY_EyAWE9MMMaA1!` | coordinator | signs in; `GET /api/v1/me` shows `COORDINATOR` |
+| `clinician@jeevora.test` | `0adzDvPG-C7MYekpaA1!` | clinician | signs in as `CLINICIAN` |
+| `admin@jeevora.test` | `LDBXrwXwojk2c2dcaA1!` | admin | signs in as `ADMIN` (teams, users, deactivation) |
+| `norole@jeevora.test` | `mq1Rmbdbc16n2MpyaA1!` | none | refused: "This account has no Jeevora role" |
+
+To try it: start the stack in OIDC mode against the tenant (the API settings are listed under *What is configured*
+and in step 4 below), open `http://localhost:5173`, click **Sign in** and enter an account on the Auth0 screen. On the
+"Jeevora web" application make sure the **Username-Password-Authentication** connection is enabled.
+
 ## Joiner
 
 1. In Auth0, create the user (or let them self-register if enabled) and **verify the e-mail address**.
