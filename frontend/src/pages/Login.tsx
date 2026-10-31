@@ -4,18 +4,6 @@ import type { Me } from '../api/types';
 import { beginLogin, type AuthConfig } from '../auth/oidc';
 import { ErrorNote } from '../components/ui';
 
-interface TestAccount { email: string; password: string; role: string }
-
-// Local test accounts come from frontend/.env.local (gitignored); nothing is shown when it is absent.
-function loadTestAccounts(): TestAccount[] {
-  try {
-    return JSON.parse(import.meta.env.VITE_TEST_ACCOUNTS ?? '[]') as TestAccount[];
-  } catch {
-    return [];
-  }
-}
-const TEST_ACCOUNTS = loadTestAccounts();
-
 const DEMO_USERS: { username: string; hint: string }[] = [
   { username: 'coordinator1', hint: 'Coordinator — works queues, drafts, referrals' },
   { username: 'clinician1', hint: 'Clinician — records decisions, closes cases' },
@@ -66,18 +54,6 @@ export function Login({ cfg, notice, onLogin }: { cfg: AuthConfig | null; notice
           <ErrorNote error={error} />
           <button className="primary" disabled={busy} onClick={startOAuth}>{busy ? 'Redirecting…' : 'Sign in'}</button>
         </section>
-        {TEST_ACCOUNTS.length > 0 && (
-          <section className="card">
-            <p><strong>Test accounts</strong> <span className="muted small">(local only, enter them on the next screen)</span></p>
-            <ul>
-              {TEST_ACCOUNTS.map((a) => (
-                <li key={a.email}>
-                  <code>{a.email}</code> / <code>{a.password}</code> <span className="muted small">{a.role}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
       </main>
     );
   }
