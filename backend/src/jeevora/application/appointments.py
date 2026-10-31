@@ -8,12 +8,14 @@ from jeevora.application.access import require_write
 from jeevora.application.audit import AuditService
 from jeevora.application.commands import BookAppointmentCommand, UpdateAppointmentCommand
 from jeevora.application.evidence import EvidenceService
+from jeevora.application.features import FeatureFlags
 from jeevora.application.guards import require_open, require_version
 from jeevora.domain.actor import Actor
 from jeevora.domain.enums import (
     AcceptanceStatus,
     AppointmentStatus,
     EvidenceType,
+    FeatureFlag,
     TaskStatus,
     TaskType,
 )
@@ -55,6 +57,8 @@ class AppointmentService:
 
     def book_for_referral(self, referral_id: uuid.UUID, cmd: BookAppointmentCommand, actor: Actor) -> Appointment:
         actor.authorize(Permission.MANAGE_APPOINTMENTS)
+        if actor.is_integration:
+            FeatureFlags(self.session, self.rt).require(FeatureFlag.INTEGRATION_REFERRAL_FEED, "The scheduling feed")
         r = self._referral(referral_id)
         c = self._case(r.case_id)
         if cmd.expected_version is not None:
@@ -65,6 +69,8 @@ class AppointmentService:
 
     def update(self, appointment_id: uuid.UUID, cmd: UpdateAppointmentCommand, actor: Actor) -> Appointment:
         actor.authorize(Permission.MANAGE_APPOINTMENTS)
+        if actor.is_integration:
+            FeatureFlags(self.session, self.rt).require(FeatureFlag.INTEGRATION_REFERRAL_FEED, "The scheduling feed")
         a = self.session.get(Appointment, appointment_id)
         if a is None:
             raise ApiError.not_found("Appointment")

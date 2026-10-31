@@ -42,8 +42,18 @@ WORKER_INSERT = (
     "ownership_history",
     "audit_verification",
     "audit_chain_head",
+    "evidence",  # delivery evidence recorded when the outbox sends a notification
+    "worker_heartbeat",
+    "shadow_action",  # what a shadow-mode run would have done
 )
-WORKER_UPDATE = ("case_record", "task_item", "audit_chain_head")
+WORKER_UPDATE = (
+    "case_record",
+    "task_item",
+    "audit_chain_head",
+    "outbox_event",
+    "communication",  # delivery status and send time
+    "worker_heartbeat",
+)
 AUDIT_TABLES = ("audit_event", "audit_chain_head", "audit_verification")
 
 

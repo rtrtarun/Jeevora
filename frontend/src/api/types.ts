@@ -98,7 +98,7 @@ export interface CommunicationView {
   channel: string;
   approvalStatus: 'DRAFT' | 'EDITED' | 'APPROVED' | 'REJECTED';
   approvedBy?: string;
-  deliveryStatus: 'NOT_SENT' | 'DELIVERED' | 'FAILED';
+  deliveryStatus: 'NOT_SENT' | 'QUEUED' | 'DELIVERED' | 'FAILED';
   draftText: string;
   aiGenerated: boolean;
   generatedBy?: string;

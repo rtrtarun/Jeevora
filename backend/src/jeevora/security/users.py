@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from jeevora.domain.enums import Role
@@ -85,13 +86,16 @@ class UserDirectory:
         wanted = sorted(r.value for r in roles)
         u = self.session.get(AppUser, username)
         if u is None:
-            self.session.add(
-                AppUser(
-                    username=username, org_id=org_id, display_name=display_name, roles=wanted, active=True,
-                    created_at=now, last_seen_at=now,
-                )
-            )  # fmt: skip
-            self.session.flush()
+            try:
+                with self.session.begin_nested():  # a savepoint: losing the race must not abort the request
+                    self.session.add(
+                        AppUser(
+                            username=username, org_id=org_id, display_name=display_name, roles=wanted, active=True,
+                            created_at=now, last_seen_at=now,
+                        )
+                    )  # fmt: skip
+            except IntegrityError:
+                pass  # a concurrent request or replica created the same user first; that row is the user
         elif sorted(u.roles or []) != wanted or now - u.last_seen_at > _TOUCH_INTERVAL:
             u.roles = wanted
             u.last_seen_at = now

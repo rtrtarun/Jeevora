@@ -60,7 +60,7 @@ flowchart TB
 | Unit | Command | Lifecycle | Scales |
 |---|---|---|---|
 | API | `uvicorn jeevora.main:create_app --factory` | long-running, health + readiness probes | horizontally, stateless |
-| Worker | `jeevora-worker` | long-running loop, one run per `JEEVORA_GAP_INTERVAL_SECONDS` | replicas are safe: PostgreSQL advisory lock allows one run at a time |
+| Worker | `jeevora-worker` | long-running loop (`WorkerCycle`): outbox every `JEEVORA_OUTBOX_INTERVAL_SECONDS`, gap detection every `JEEVORA_GAP_INTERVAL_SECONDS`, audit verification hourly; heartbeat each tick | replicas are safe: PostgreSQL advisory lock allows one gap run at a time, outbox claims use `SKIP LOCKED` |
 | Migrate | `jeevora-migrate` | one-shot release step, exits | n/a |
 | Web | nginx serving the Vite build, proxies `/api/` to the API | long-running | horizontally |
 
@@ -278,6 +278,8 @@ checks every permission against every role, and every API-enforced permission ag
 | Read teams, ownership history, workflow definitions | yes | yes | yes | yes | no |
 | Read audit trail | no | no | yes | yes | no |
 | Run gap detection, list users | users: yes | users: yes | both | no | no |
+| Integration-failure queue (replay, discard), worker status | no | no | **yes** | no | no |
+| Feature flags, shadow mode and its report | no | no | **yes** | no | no |
 
 Enforced twice: a route-level dependency (`api/deps.py`) and `Actor.authorize(...)` inside each service, so services
 stay safe when called from the seeder or worker.
@@ -406,7 +408,77 @@ and are counted as `legacy`; the key has no rotation scheme yet.
   `case_record.escalation_level`. Escalation never changes the owner; the level resets when the case moves on.
 
 `run_scheduled()` first takes a PostgreSQL session-level advisory lock; a replica that cannot get it skips the run.
-A failure on one case increments `conflicts` and does not stop the run. Runs are safe to repeat (tested).
+A failure on one case increments `conflicts` and does not stop the run. Runs are safe to repeat (tested). A run has a
+time budget (`JEEVORA_WORKER_RUN_TIMEOUT_SECONDS`, default 300 s): when it is exceeded the run stops between cases,
+reports `timedOut` and the rest waits for the next run. On PostgreSQL each evaluated case also runs under a statement
+timeout (`JEEVORA_WORKER_CASE_TIMEOUT_MS`, default 15 s), so one case that stalls the database is abandoned, not waited on.
+
+### 8.2a Outbox, retries, dead letter and worker health (P2.1 to P2.3)
+
+Approving a draft no longer calls the channel inside the request. It marks the draft as queued (`communication.queued_at`; the API shows `deliveryStatus` `QUEUED`, but the stored
+status stays `NOT_SENT` so the previous release can still read it, see 12.3) and
+writes an `outbox_event` (kind `NOTIFICATION_SEND`) in the same transaction, so the event exists if and only if the
+approval committed. `OutboxDispatcher` (`application/outbox_dispatcher.py`) does the rest:
+
+1. **Claim.** For each organisation (under its own scope, so row-level security applies) it takes due `PENDING` events
+   with `FOR UPDATE SKIP LOCKED`, sets `PROCESSING`, counts the attempt and sets an expiry (`JEEVORA_OUTBOX_LOCK_SECONDS`,
+   default 120 s). Replicas therefore share the work.
+2. **Send, then record.** The handler revalidates what was true at approval (case still `NOTIFICATION_PENDING`, consent
+   still granted; otherwise the event is `DISCARDED`, the draft goes back to `NOT_SENT` and the reason is audited),
+   sends with the event's `dedupe_key` as **idempotency key**, then records the delivery result, the evidence and the case
+   transition and marks the event `DONE` in one transaction. A delivery the provider *reports* as failed is a result
+   (`NOTIFICATION_FAILED`), not a retry; an exception from the adapter is transient and retried.
+3. **No lost, no doubled action.** A crash before the send leaves a claim that expires; the next dispatcher releases it
+   (`reaped`) and sends. A crash after the send repeats the send with the same key, which the provider answers without
+   delivering again. The guarantee is at-least-once delivery plus an idempotent receiver. `enqueue` with a key that
+   exists returns the existing event, so a repeated request queues one send.
+4. **Retries.** Exponential backoff with jitter (`JEEVORA_OUTBOX_BACKOFF_BASE_SECONDS` 30, cap `..._MAX_SECONDS` 3600),
+   `JEEVORA_OUTBOX_MAX_ATTEMPTS` (5). After the last attempt the event is `DEAD_LETTER` and audited
+   (`OUTBOX_DEAD_LETTERED`). Claims that expire after the last attempt dead-letter too.
+5. **Integration-failure queue.** `GET /operations/integration-failures` lists dead letters;
+   `POST .../{id}/replay` (fresh attempts, same idempotency key) and `POST .../{id}/discard` need a reason and the
+   `MANAGE_INTEGRATIONS` permission (administrators) and are audited (`OUTBOX_REPLAYED`, `OUTBOX_DISCARDED`).
+6. **Correlation.** The request's correlation ID is stored on the event and restored while the worker handles it, so
+   the worker's case events and log lines carry the ID of the approval that caused them.
+
+`JEEVORA_OUTBOX_INLINE_DISPATCH` (default `true`) makes the approving request drain its own events right after commit,
+so the reviewer sees the outcome in the reply; it is only a latency shortcut. With it off the worker sends. A failure of
+the inline attempt is never an error for the caller: the event is already durable.
+
+**Worker health.** `WorkerCycle` (`workflows/worker_cycle.py`, shared by `jeevora-worker` and the in-process dev loop)
+runs the outbox every `JEEVORA_OUTBOX_INTERVAL_SECONDS` (5), gap detection and audit verification on their own
+intervals, never lets one duty's failure stop another, and upserts a `worker_heartbeat` row at the end of every tick.
+`GET /operations/status` (administrators) reports each worker's age and `stale` flag (older than
+`JEEVORA_WORKER_STALE_SECONDS`, 180), outbox counts per status, the age of the oldest pending event (outbox lag) and a list of
+problems (no live worker, dead letters, lag). These are the signals the alerts of P2.5 use (section 11).
+
+### 8.2b Feature flags and shadow mode (P2.6, P2.7)
+
+Flags are per-organisation overrides in `feature_flag` (no row means the default), read on every use (cached per
+request), changed by administrators with `POST /operations/flags/{flag}` (a reason is required; audited as
+`FEATURE_FLAG_CHANGED`) and listed by `GET /operations/flags`.
+
+| Flag | Default | Off means |
+|---|---|---|
+| `AI_ASSISTANCE` | on | summaries and drafts use the deterministic template (and `JEEVORA_AI_ENABLED=false` forces this whatever the flag says) |
+| `OUTBOUND_SENDS` | on | approved notifications wait in the outbox, are held without using an attempt and go out when it is switched back on |
+| `INTEGRATION_RESULT_FEED` | on | the result-feed identity cannot create cases (503 `FEATURE_DISABLED`; staff are unaffected) |
+| `INTEGRATION_REFERRAL_FEED` | on | the integration identity cannot report referral events or book appointments (503) |
+| `SHADOW_MODE` | **off** | (on) observe only, see below |
+
+**Shadow mode** is for the pilot: Jeevora watches while people do the work elsewhere. Intake and detection run and the
+dashboard works, but nothing that would change the world happens, and each such action is written once, per case and
+situation, to `shadow_action` as "would have done":
+
+- approving a draft is refused with 409 `SHADOW_MODE` (recorded as `SEND_NOTIFICATION`, audited as `SHADOW_SUPPRESSED`);
+  a send queued before the switch is discarded unsent by the dispatcher;
+- automatic owner assignment by stage role is not done (`ASSIGN_OWNER` records who would have got the case);
+- a gap-detection run evaluates the same rules but creates no task and moves no case; it records the state changes
+  (`STATE_CHANGE`), exception tasks (`EXCEPTION`) and escalation rungs (`ESCALATION`) it would have made.
+
+`GET /operations/shadow-report` gives the totals per kind and the newest entries: the gap report to compare with what
+people actually did. Turning shadow mode off makes the next run act on whatever is overdue then. Humans' own actions
+(assigning, recording a step) are not blocked: shadow mode limits what the system does by itself.
 
 ### 8.3 Referral and appointment tracking
 
@@ -689,7 +761,7 @@ the table grants (`infrastructure/roles.py`, idempotent), so a new table is neve
 |---|---|---|
 | `jeevora_migrator` | release step only | owns the schema; DDL |
 | `jeevora_app` | the API | `SELECT, INSERT, UPDATE, DELETE` on tenant data; `SELECT, INSERT` only on `audit_event`, `case_event`, `ownership_history`, `audit_verification`; `SELECT` only on `organization`, workflow definitions and rules; no DDL, no `TRUNCATE` |
-| `jeevora_worker` | `jeevora-worker` | `SELECT` everywhere; `UPDATE` on `case_record`, `task_item`, `audit_chain_head`; `INSERT` on case events, tasks, audit rows, chain head, ownership history and verification results |
+| `jeevora_worker` | `jeevora-worker` | `SELECT` everywhere; `UPDATE` on `case_record`, `task_item`, `audit_chain_head`, `outbox_event`, `communication`, `worker_heartbeat`; `INSERT` on case events, tasks, evidence, audit rows, chain head, ownership history, verification results, `worker_heartbeat` and `shadow_action` (it cannot change feature flags) |
 | `jeevora_audit_reader` | auditors, SIEM export | `SELECT` on the audit tables and organisations, across organisations (a read-only policy), nothing else |
 
 Each service has its own connection secret (`JEEVORA_DATABASE_URL`, `JEEVORA_WORKER_DATABASE_URL`,
@@ -776,6 +848,16 @@ All settings are `JEEVORA_<NAME>` environment variables (`config.py`). Lists and
 | `OIDC_AUTHORIZATION_ENDPOINT`, `OIDC_TOKEN_ENDPOINT`, `OIDC_END_SESSION_ENDPOINT` | discovery | optional overrides when discovery is not usable |
 | `SEED_ENABLED` | `true` | must be `false` in production |
 | `GAP_ENABLED`, `GAP_INTERVAL_SECONDS` | `true`, 60 | in-process worker; production sets `false` and runs `jeevora-worker` |
+| `OUTBOX_INLINE_DISPATCH` | `true` | the approving request also drains its own outbox events; the worker is the safety net |
+| `OUTBOX_INTERVAL_SECONDS`, `OUTBOX_BATCH_SIZE` | 5, 25 | how often the worker sends and how many events it claims per round |
+| `OUTBOX_MAX_ATTEMPTS`, `OUTBOX_BACKOFF_BASE_SECONDS`, `OUTBOX_BACKOFF_MAX_SECONDS` | 5, 30, 3600 | retries before dead letter; backoff is exponential with jitter |
+| `OTEL_ENABLED`, `OTEL_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLE_RATIO`, `OTEL_METRIC_INTERVAL_SECONDS` | `false`, unset, `jeevora-api`, 1.0, 15 | OpenTelemetry export (section 11); the worker names itself `jeevora-worker` |
+| `METRICS_COLLECT_SECONDS` | 30 | how often the worker refreshes the queue, overdue and chain gauges |
+| `ALLOW_NEWER_SCHEMA` | `true` | `/ready` stays UP when the database is at a revision this build does not know (a rollback); a missing or older migration is still DOWN |
+| `OUTBOX_HOLD_SECONDS` | 60 | how often a send held by the `OUTBOUND_SENDS` switch is looked at again |
+| `OUTBOX_LOCK_SECONDS` | 120 | a claim older than this is treated as a crashed worker and released |
+| `WORKER_STALE_SECONDS` | 180 | heartbeat age after which a worker counts as stalled |
+| `WORKER_RUN_TIMEOUT_SECONDS`, `WORKER_CASE_TIMEOUT_MS` | 300, 15000 | gap-detection run budget; PostgreSQL statement timeout per evaluated case |
 | `AI_ENABLED`, `AI_PROVIDER` | `true`, `template` | feature flag and gateway name |
 | `CORS_ALLOWED_ORIGINS` | `["http://localhost:5173"]` | production: https origins only |
 | `TRUSTED_HOSTS` | `[]` | required in production |
@@ -815,7 +897,20 @@ All settings are `JEEVORA_<NAME>` environment variables (`config.py`). Lists and
 | Liveness `GET /health` | process is up; no dependencies touched |
 | Readiness `GET /ready` | database reachable and schema at the expected Alembic head, else `503` |
 | Version `GET /version` | service, build version, workflow version |
-| Metrics, traces, dashboards, alerts | not implemented (section 14) |
+| Traces | OpenTelemetry spans for requests, database statements, worker ticks, gap runs and outbox dispatches, exported over OTLP/HTTP (`JEEVORA_OTEL_ENABLED`); a request's trace continues in the worker through the outbox |
+| Metrics | HTTP latency and status, transition duration, outbox outcomes, AI outcomes, access denials, worker ticks and worker-refreshed gauges (outbox status and lag, open and overdue cases, audit-chain health); catalogue in `infra/monitoring/README.md` |
+| Alerts | Prometheus rules in `infra/monitoring/alerts.yml` with a runbook per alert, unit-tested with promtool and drilled live (`just alerts-test`, `just alerts-drill`) |
+| Dashboards | not built |
+
+**Telemetry design (P2.4).** `observability/telemetry.py` builds its own tracer and meter providers per process (nothing
+global, so tests and processes are isolated) and is a no-op unless `JEEVORA_OTEL_ENABLED=true`. Instruments live in
+`observability/metrics.py`; call sites never check whether telemetry is on. Gauges that describe the database (outbox,
+overdue, chain health) are refreshed by the worker (`observability/ops_metrics.py`) and summed across organisations, so
+no tenant label leaves the database. Spans are redacted before export (query strings, credential-like attributes; SQL
+text has placeholders only; probes untraced), see `tests/integration/test_telemetry.py`. Database spans use an in-house
+SQLAlchemy listener instead of the packaged instrumentation, which does not support SQLAlchemy 2.1. The outbox stores the
+request's W3C trace context so the worker's `outbox.dispatch` span is a child of the request span.
+
 
 ## 12. Deployment and operations
 
@@ -871,9 +966,19 @@ flowchart LR
 ### 12.3 Rollback and migrations
 
 - Application: re-deploy the previous image tag (`just prod-rollback`); images are immutable and tagged.
-- Database: migrations are forward-only (`downgrade()` drops tables and exists for disposable environments). Use
-  expand-and-contract: ship additive migrations first, switch code, remove old columns in a later release. Prefer
-  roll-forward fixes. Take or verify a backup before any release that changes the schema. Migrations run as
+- Database: migrations are forward-only (`downgrade()` drops tables and exists for disposable environments). **A
+  rollback never downgrades the database**: it runs the previous image on the schema the new release created, so every
+  migration must leave the previous release working (expand and contract). Ship additive migrations first, switch the
+  code, and remove old columns in a later release that declares itself with `Contract step:` in the migration docstring.
+  The rule is enforced three ways: `tests/unit/test_migration_rules.py` rejects, from migration 0010 on, dropping or
+  renaming tables or columns, retyping a column and adding a NOT NULL column without a default;
+  `scripts/rollback_check.py` (`just rollback-check`, CI job `rollback-check`) runs the previous release (newest `v*` tag,
+  else the base commit) against a database migrated by this code, reads and writes through it, then rolls forward
+  and checks this code against what the old release wrote; and `/ready` stays UP on a schema newer than the build
+  (`JEEVORA_ALLOW_NEWER_SCHEMA`, default true) so a rolled-back replica is not taken out of service. The same rule covers
+  stored values: do not persist a new enum value until the previous release can read it (this is why `QUEUED` is
+  derived from `queued_at` instead of stored). The first release (before this rule) cannot report ready on a newer
+  schema; rolling back to it needs its readiness probe relaxed. Prefer roll-forward fixes. Take or verify a backup before any release that changes the schema. Migrations run as
   `jeevora_migrator`, which re-applies the role grants afterwards; the API and worker never run DDL. Guards that SQLite
   cannot show (policies, triggers) are in `0008` and `0009`; a migration that rebuilds `audit_event` on SQLite drops
   its triggers, so recreate them (`tests/integration/test_audit_chain.py` fails if they are missing).
@@ -921,7 +1026,7 @@ The approved work plan that closes these gaps (stages S0, P0-P3, with acceptance
 | B1 | ~~Web app has no OIDC login~~ **Resolved in code:** Authorization Code + PKCE sign-in (section 8.6). Still to do: run it once against the real tenant | the web app can only be trusted in production after a real sign-in | `frontend/src/auth/oidc.ts`, `just up-oidc`, `just verify-oidc` | apply `infra/auth0/tenant.yaml`, scripted check and a browser sign-in on the production host (`infra/auth0/README.md`) |
 | B2 | Auth0 selected as the identity provider; **tenant as code, claim Action, joiner/leaver process and organisation mapping are written and tested; not applied to a real tenant** | `OIDC_*` values and who may hold `CLINICIAN` come from the tenant | `infra/auth0/`, `test_identity.py`, section 8.5 | create the tenant, agree who is assigned which role, record the run |
 | B3 | ~~No TLS/WAF/rate limiting layer in the repo~~ **Resolved in code:** layered rate limits, timeouts, nginx limits, WAF policy (9.7). TLS termination stays a platform duty | brute force and abuse protection | `test_rate_limit.py`, `infra/azure/frontdoor-waf.bicep` | deploy the WAF policy, tune thresholds with the load tests (P2.9) |
-| B4 | No metrics, tracing or alerts | cannot detect outages or stuck workers | section 11 | add OpenTelemetry (FastAPI + SQLAlchemy), worker heartbeat metric, alerts (P2.4, P2.5) |
+| B4 | No metrics, tracing or alerts | cannot detect outages or stuck workers | section 11 | **Resolved in code:** OpenTelemetry traces and metrics, worker heartbeat, outbox lag, `GET /operations/status` and Prometheus alert rules with a runbook (P2.3 to P2.5). Dashboards, Alertmanager or Azure action-group wiring and a deployed collector remain |
 | B5 | Real data not permitted by design | `SYN-` validation and prototype scope | `application/commands.py` `SyntheticId` | privacy, clinical-safety and retention review before any change |
 | B6 | ~~Database hardening not automated~~ **Resolved in code:** roles, grants, row-level security, backups, restore drill (9.4, 9.9). Still to do: run the drill on the production server | least privilege, backups, restore tests | `infra/postgres/`, `docs/RESTORE_DRILL.md` | create the roles on the server, enable managed backups, repeat the drill there |
 | B7 | ~~No secret store integration~~ **Resolved in code:** Key Vault through the managed identity, plain secrets refused in production (9.6). Still to do: try it against a real vault | secrets must not sit in manifests | `security/secrets.py`, `test_secrets.py` | grant the managed identity `get` on the named secrets |
@@ -931,7 +1036,7 @@ The approved work plan that closes these gaps (stages S0, P0-P3, with acceptance
 | Plan phase | State | Missing pieces and where to add them |
 |---|---|---|
 | 0 Foundation | mostly | ADR folder and threat model are done (`docs/adr/`, `docs/THREAT_MODEL.md`); Fluent UI / TanStack Query / Zod / generated API client (web uses plain React) |
-| 1 Workflow core | mostly | published definitions are data and cases are pinned to a version (done); `role`/`user_role`/`approval_*`/`outbox_event` tables, generic `POST /transitions`, `GET /cases/{id}/tasks` (tasks are in case detail); definitions can be listed but publishing a version is a migration |
+| 1 Workflow core | mostly | published definitions are data and cases are pinned to a version (done); `role`/`user_role`/`approval_*` tables (`outbox_event` is built, P2.1), generic `POST /transitions`, `GET /cases/{id}/tasks` (tasks are in case detail); definitions can be listed but publishing a version is a migration |
 | 2 Intake and timeline | done | free-text search on the case list (filters: queue, status, owner only) |
 | 3 Queues and escalation | mostly | multi-level escalation and the ownership history table are done; more queue categories (due soon, human review, integration failure), worker dashboard |
 | 4 AI | partial | real model provider (Foundry or other `ModelGateway`), versioned prompt catalogue, timeouts and bounded retries, referral follow-up / escalation / handoff drafts, evaluation set |
@@ -940,9 +1045,9 @@ The approved work plan that closes these gaps (stages S0, P0-P3, with acceptance
 | 7 Closure | done | closure record, authorised override with two-person approval, reopen, `requiredApprovalRole` and `workflowVersion` (6.2) |
 | 8 MCP | not built | tool allow-list, policy gate and audit would live in `agents/` |
 | 9 Security hardening | done in code | application scoping and PostgreSQL row-level security (8.7), permission matrix and team scope (6.3), consent (8.9), tamper-evident audit (8.1), least-privilege roles (9.4), rate limits (9.7), Key Vault secrets (9.6), log redaction (9.8), identity mapping and leavers (8.5); open: apply Auth0 and Key Vault in a real environment, deploy the WAF policy |
-| 10 Observability | partial | metrics, traces, dashboards, alerts (B4) |
-| 11 CI/CD | mostly | dependency, SAST, secret and image scans, SBOMs, CodeQL and Dependabot are configured and ran locally (not yet on GitHub); frontend lint and unit tests, automated deploy to a real environment |
-| 12 Rollout | concept only | shadow mode, staged enablement, feature flags beyond `AI_ENABLED` |
+| 10 Observability | mostly | traces, metrics and alerts are built (P2.4, P2.5); dashboards and a deployed collector are not (B4) |
+| 11 CI/CD | mostly | dependency, SAST, secret and image scans, SBOMs (bandit, Semgrep) and Dependabot ran on GitHub Actions (Semgrep locally only so far); frontend lint and unit tests, automated deploy to a real environment |
+| 12 Rollout | mostly | per-organisation feature flags and shadow mode are built (P2.6, P2.7); staged enablement per team and a pilot report page are not |
 | 13 Rollback | mostly | restore procedure tested locally (`docs/RESTORE_DRILL.md`; not yet on the production server), flags for more features |
 | 14 MVP scenario | done on synthetic data | covered by `test_lifecycle_api.py`, `test_journey_v2.py` and the 22 seeded cases (`docs/EDGE_CASES.md`); the AI step uses the template gateway |
 
@@ -955,6 +1060,8 @@ The approved work plan that closes these gaps (stages S0, P0-P3, with acceptance
 | Would production start with this env file? | `just prod-config` |
 | Does the schema match the models? | `cd backend && uv run pytest tests/contract -q` |
 | Does everything pass with row-level security on? | `just test-pg` |
+| Does the previous release still work on the new schema? | `just rollback-check` |
+| How does it perform, and does the restore drill pass on loaded data? | `just load-baseline` (results in `docs/perf/`) |
 | Is the audit trail intact? | `just audit-verify` or `POST /api/v1/audit/verify` |
 | Is the web contract still served? | same contract tests |
 | Which routes exist? | `curl -s localhost:8080/openapi.json` (non-production) |
@@ -993,15 +1100,15 @@ Flyway.
 | State model | Covered | 27 states in version 2 (19 in version 1); `REFERRAL_PENDING` from the longer plan list is not used |
 | Late and out-of-order events | Covered | recorded, not applied; seeded late event and catalogue test |
 | Sensitive data at rest and in transit controls | Partial | credentials from Key Vault (9.6); TLS and encryption at rest are platform duties (the Bicep file enforces TLS 1.2 and private access) |
-| Log and telemetry hygiene | Covered | redaction filter and canary tests (9.8); traces do not exist yet |
-| Background resilience: retry limits, dead letter, outbox | Gap | failed run retried next interval |
+| Log and telemetry hygiene | Covered | redaction filter and canary tests (9.8); traces and metrics carry no patient data (`RedactingSpanProcessor`, tested) |
+| Background resilience: retry limits, dead letter, outbox | Built | outbox with idempotency key, backoff with jitter, dead-letter queue with audited replay or discard, stale-claim recovery (P2.1, P2.2); section 8.2a |
 | WAF, rate limiting | Covered | API budgets, nginx limits and a Front Door WAF policy (`infra/azure/frontdoor-waf.bicep`: compiles, not deployed); 9.7 |
-| Deployment, rollback, CI/CD controls | Partial | images, migrations, rollback, scans, SBOMs, CodeQL and DAST are in place; nothing has run on a CI runner yet; Snyk is not used (the source named it, equivalents are Trivy, pip-audit and CodeQL) |
+| Deployment, rollback, CI/CD controls | Partial | images, migrations, rollback, scans, SBOMs and DAST are in place and ran green on GitHub Actions; Snyk is not used (the source named it, equivalents are Trivy, pip-audit, bandit and Semgrep) |
 | Environment URLs, Snyk references | n/a | not supplied in the source |
 | Threat model TM-01 to TM-18 | Covered | every row is Mitigated, Accepted with a reopen trigger or Not applicable now; none is Partial: `docs/THREAT_MODEL.md` |
 | Synthetic dataset covering the listed edge cases | Covered | `docs/EDGE_CASES.md`; the unsupported AI statement is a test, not seed data |
-| Observability: metrics, traces, alerts | Gap | logs, correlation, health only |
-| Rollout phases and shadow mode | Gap | concepts, not code |
+| Observability: metrics, traces, alerts | Built | OpenTelemetry, Prometheus rules and runbook (section 11, `infra/monitoring/`); dashboards not built |
+| Rollout phases and shadow mode | Partial | shadow mode and feature flags are built (section 8.2b); the phases themselves are a process, not code |
 
 #### Pitch document
 
@@ -1026,7 +1133,7 @@ Flyway.
 | Dashboard filters by team, stage, date | Partial | queue, status, owner |
 | Configurable workflows, SLAs, templates, closure rules per programme | Partial | workflow, SLA, evidence and escalation rules are versioned data (new versions by migration, per-organisation SLA overrides); templates and an editing UI are not built |
 | Tenancy | Partial | organisations, teams and `org_id` scoping exist; row-level security, consent and cross-organisation sharing rules are later items |
-| FHIR and production integrations, shadow mode | Gap | later phases in the pitch |
+| FHIR and production integrations | Gap | later phases in the pitch (shadow mode is built, section 8.2b) |
 | MVP demonstration steps 1-13 | Covered | `tests/end_to_end/test_lifecycle_api.py` and the 14 seeded cases |
 
 Positioning and non-goals in the pitch (no diagnosis, no autonomous contact, no replacement of source systems) are
@@ -1063,10 +1170,10 @@ backend/
 frontend/            React + TypeScript (Vite), nginx image (rate limits, forwarded headers)
 docs/                ARCHITECTURE.md, IMPLEMENTATION_PLAN.md, IMPLEMENTATION_STATUS.md, THREAT_MODEL.md, RESTORE_DRILL.md,
                      EDGE_CASES.md, adr/ (decision records)
-infra/               postgres/ (roles, backup, restore drill), azure/ (WAF, PostgreSQL), auth0/, gateway/
+infra/               postgres/ (roles, backup, restore drill), azure/ (WAF, PostgreSQL), auth0/, gateway/, monitoring/ (collector, alerts, runbook)
 scripts/             verify_oidc.py
 docker-compose.yml   local demo stack
 docker-compose.prod.yml, .env.production.example   production reference topology
 justfile             development, release, deployment, security and operations commands
-.github/workflows/   ci.yml, codeql.yml; .github/dependabot.yml; .zap/ (DAST triage)
+.github/workflows/   ci.yml; .github/dependabot.yml; .zap/ (DAST triage)
 ```

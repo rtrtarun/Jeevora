@@ -1,0 +1,141 @@
+# Alert rules for Jeevora (plan item P2.5). Prometheus rule format, so they run unchanged on Prometheus, Grafana
+# Mimir and Azure Monitor managed Prometheus. Metric names are what the OpenTelemetry Collector's Prometheus exporter
+# produces from the API and worker (observability/metrics.py). Every alert has a runbook entry in README.md.
+#
+# Test them with `just alerts-test` (promtool unit tests in alerts.test.yml simulate each failure and assert the alert
+# fires, and that the healthy case stays quiet). Thresholds are starting points set from the load baseline in
+# docs/perf/README.md; tune them after the pilot.
+groups:
+  - name: jeevora-slo
+    interval: 30s
+    rules:
+      # Share of API requests answered with a 5xx, over four windows. Availability SLO 99.5% = error budget 0.5%.
+      - record: jeevora:http_error_ratio:rate5m
+        expr: |
+          (sum(rate(http_server_duration_milliseconds_count{http_status_code=~"5.."}[5m])) or vector(0))
+          / sum(rate(http_server_duration_milliseconds_count[5m]))
+      - record: jeevora:http_error_ratio:rate30m
+        expr: |
+          (sum(rate(http_server_duration_milliseconds_count{http_status_code=~"5.."}[30m])) or vector(0))
+          / sum(rate(http_server_duration_milliseconds_count[30m]))
+      - record: jeevora:http_error_ratio:rate1h
+        expr: |
+          (sum(rate(http_server_duration_milliseconds_count{http_status_code=~"5.."}[1h])) or vector(0))
+          / sum(rate(http_server_duration_milliseconds_count[1h]))
+      - record: jeevora:http_error_ratio:rate6h
+        expr: |
+          (sum(rate(http_server_duration_milliseconds_count{http_status_code=~"5.."}[6h])) or vector(0))
+          / sum(rate(http_server_duration_milliseconds_count[6h]))
+
+      # Fast burn: the 30-day budget would be gone in about two days (14.4x the allowed rate, 0.5% x 14.4 = 7.2%).
+      - alert: JeevoraErrorBudgetFastBurn
+        expr: jeevora:http_error_ratio:rate1h > 0.072 and jeevora:http_error_ratio:rate5m > 0.072
+        labels: {severity: critical}
+        annotations:
+          summary: "API is failing {{ $value | humanizePercentage }} of requests (error budget burning fast)"
+          description: "More than 7.2% of requests were 5xx over the last hour and the last 5 minutes. The 99.5% availability objective is at risk within days."
+          runbook: "infra/monitoring/README.md#jeevoraerrorbudgetfastburn"
+      # Slow burn: a smaller but steady leak (6x, 3%).
+      - alert: JeevoraErrorBudgetSlowBurn
+        expr: jeevora:http_error_ratio:rate6h > 0.03 and jeevora:http_error_ratio:rate30m > 0.03
+        labels: {severity: warning}
+        annotations:
+          summary: "API 5xx rate is {{ $value | humanizePercentage }} over 6 hours (error budget burning)"
+          description: "Steady 5xx errors above 3% over six hours and half an hour."
+          runbook: "infra/monitoring/README.md#jeevoraerrorbudgetslowburn"
+      # Latency objective for writes: 95% under 1 s (the histogram is in milliseconds).
+      - alert: JeevoraWriteLatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_duration_milliseconds_bucket{http_method!="GET"}[10m]))) > 1000
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "p95 latency of write requests is {{ $value | humanize }} ms (objective: 1000 ms)"
+          description: "Writes have been slower than the objective for 15 minutes."
+          runbook: "infra/monitoring/README.md#jeevorawritelatencyhigh"
+
+  - name: jeevora-worker
+    rules:
+      # The worker counts every loop. A stalled, crashed or missing worker stops the counter (and `or vector(0)` also
+      # catches the series being absent), without depending on the database the worker may be stuck on.
+      - alert: JeevoraWorkerStalled
+        expr: (sum(increase(jeevora_worker_ticks_total{service_name="jeevora-worker"}[5m])) or vector(0)) == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "No worker has completed a loop for 5 minutes"
+          description: "Deadlines, escalations and notification sends are not being processed. GET /api/v1/operations/status shows the last heartbeats."
+          runbook: "infra/monitoring/README.md#jeevoraworkerstalled"
+      - alert: JeevoraOutboxLagging
+        expr: max(jeevora_outbox_oldest_pending_age_seconds) > 60
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The oldest queued send has waited {{ $value | humanizeDuration }}"
+          description: "Approved notifications are queued but not being sent (the send objective is 30 seconds)."
+          runbook: "infra/monitoring/README.md#jeevoraoutboxlagging"
+      - alert: JeevoraDeadLetters
+        expr: max(jeevora_outbox_events{status="DEAD_LETTER"}) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} integration failure(s) are waiting for replay or discard"
+          description: "A send used all its retries. Open the integration-failure queue (GET /api/v1/operations/integration-failures) and replay or discard each."
+          runbook: "infra/monitoring/README.md#jeevoradeadletters"
+      - alert: JeevoraOverdueQueueGrowing
+        expr: |
+          sum(max by (state) (jeevora_cases_overdue)) > 25
+          and delta(sum(max by (state) (jeevora_cases_overdue))[1h:5m]) > 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} open cases are overdue and the number is rising"
+          description: "More cases pass their due time than the team clears. Check ownership, escalations and the worker."
+          runbook: "infra/monitoring/README.md#jeevoraoverduequeuegrowing"
+
+  - name: jeevora-integrity
+    rules:
+      # The gauge is 1 while every organisation's hash chain verified and 0 after a break. Any break pages at once.
+      - alert: JeevoraAuditChainBroken
+        expr: min(jeevora_audit_chain_ok) < 1
+        labels: {severity: critical}
+        annotations:
+          summary: "The audit hash chain failed verification"
+          description: "Audit rows were altered, removed or re-ordered, or the key changed. Treat as a security incident."
+          runbook: "infra/monitoring/README.md#jeevoraauditchainbroken"
+      - alert: JeevoraAuditVerificationMissing
+        expr: (sum(increase(jeevora_audit_verifications_total[3h])) or vector(0)) == 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "The audit chain has not been verified for 3 hours"
+          description: "The worker verifies hourly. Without it a break would go unnoticed."
+          runbook: "infra/monitoring/README.md#jeevoraauditverificationmissing"
+
+  - name: jeevora-security
+    rules:
+      - alert: JeevoraRepeatedDenials
+        expr: sum(rate(jeevora_access_denied_total[5m])) * 60 > 30
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanize }} refused requests per minute (401 and 403)"
+          description: "Sustained authentication or authorisation failures: a broken client, an expired credential or someone probing. Denials are audited per request (ACCESS_DENIED)."
+          runbook: "infra/monitoring/README.md#jeevorarepeateddenials"
+
+  - name: jeevora-ai
+    rules:
+      # Provider failures as a share of the requests that reached a provider. Deliberate switch-off (flag) and missing
+      # consent are not degradation and are excluded. Needs a minimum volume to avoid alerting on two failures.
+      - alert: JeevoraAiDegraded
+        expr: |
+          sum(rate(jeevora_ai_requests_total{outcome="provider_error"}[15m]))
+            / sum(rate(jeevora_ai_requests_total{outcome=~"ok|provider_error"}[15m])) > 0.2
+          and sum(increase(jeevora_ai_requests_total{outcome=~"ok|provider_error"}[15m])) >= 5
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of AI requests fell back to the template"
+          description: "The model provider is failing or its output is being rejected. Drafts still work (template); consider the AI_ASSISTANCE flag."
+          runbook: "infra/monitoring/README.md#jeevoraaidegraded"

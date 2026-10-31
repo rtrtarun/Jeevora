@@ -1,0 +1,20 @@
+# Local monitoring stack for Jeevora (plan items P2.4 and P2.5): OpenTelemetry Collector + Prometheus with the alert
+# rules. Start it with `just monitoring-up`, then run the API and worker with
+#   JEEVORA_OTEL_ENABLED=true JEEVORA_OTEL_ENDPOINT=http://localhost:4318
+# Prometheus is at http://localhost:9090 (Alerts tab). Not a production deployment: no persistence, no Alertmanager.
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.116.1
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on: [otel-collector]

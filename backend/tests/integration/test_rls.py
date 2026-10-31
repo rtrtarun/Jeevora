@@ -12,17 +12,20 @@ from alembic import command
 from fastapi.testclient import TestClient
 from sqlalchemy import event, select
 
+from jeevora.application.outbox_dispatcher import OutboxDispatcher
 from jeevora.application.services import Services
 from jeevora.config import ConfigurationError
-from jeevora.domain.enums import TaskStatus
+from jeevora.domain.actor import Actor
+from jeevora.domain.enums import CaseStatus, FeatureFlag, OutboxStatus, Role, TaskStatus
 from jeevora.domain.tenancy import DEFAULT_ORG_ID
 from jeevora.infrastructure.migrate import alembic_config
-from jeevora.infrastructure.models import AuditEvent, CaseRecord, TaskItem
+from jeevora.infrastructure.models import AuditEvent, CaseRecord, OutboxEvent, ShadowAction, TaskItem
 from jeevora.infrastructure.rls import TENANT_TABLES_0008, tables_without_policy
 from jeevora.infrastructure.roles import check_database_role, tenant_table_names
 from jeevora.infrastructure.tenancy import _on_execute, scope_session
 from jeevora.runtime import Runtime, build_runtime
 from jeevora.workflows.gap_detection import GapDetectionService
+from jeevora.workflows.worker_cycle import WorkerCycle
 from tests.conftest import PASSWORD
 from tests.integration.test_tenancy import INTEG_A, INTEG_B, _create
 from tests.support import pg
@@ -204,3 +207,71 @@ def test_migrations_are_reversible_on_postgresql(rt: Runtime) -> None:
         command.upgrade(cfg, "head")
         assert tables_without_policy(conn, tenant_table_names()) == []
     owner.dispose()
+
+
+def _approve_notification(rt: Runtime, creator: Actor, coordinator: Actor, patient: str) -> uuid.UUID:
+    case_id = _create(rt, creator, patient)
+    with scope_session(rt.session_factory(), coordinator.org_id) as s:
+        svc = Services(s, rt)
+        draft = svc.drafts.create_draft(case_id, coordinator)
+        s.flush()
+        svc.drafts.approve(draft.id, None, coordinator)
+        s.commit()
+    return case_id
+
+
+def test_the_worker_role_sends_the_outbox_of_every_organisation(two_orgs: Runtime) -> None:
+    coord_a = Actor.of("coordinator1", Role.COORDINATOR)
+    coord_b = Actor.of("orgb-coord", Role.COORDINATOR, org_id=ORG_B)
+    a = _approve_notification(two_orgs, INTEG_A, coord_a, "SYN-O-1")
+    b = _approve_notification(two_orgs, INTEG_B, coord_b, "SYN-O-2")
+    worker = build_runtime(two_orgs.settings, pg.role_url("jeevora_worker", _database(two_orgs)))
+    try:
+        summary = OutboxDispatcher(worker).run_once()
+        assert (summary.claimed, summary.done) == (2, 2)
+        WorkerCycle(worker, "pg-worker").tick()  # the heartbeat table is writable by the worker role
+    finally:
+        worker.engine.dispose()
+    for org, case_id in ((DEFAULT_ORG_ID, a), (ORG_B, b)):
+        with scope_session(two_orgs.session_factory(), org) as s:
+            assert s.get(CaseRecord, case_id).status == CaseStatus.ACKNOWLEDGEMENT_PENDING  # type: ignore[union-attr]
+            assert [e.status for e in s.scalars(select(OutboxEvent))] == [OutboxStatus.DONE]
+
+
+def test_outbox_rows_follow_the_tenant_policy_and_the_worker_cannot_delete_them(two_orgs: Runtime) -> None:
+    _approve_notification(two_orgs, INTEG_B, Actor.of("orgb-coord", Role.COORDINATOR, org_id=ORG_B), "SYN-O-3")
+    with two_orgs.engine.connect() as conn:
+        assert _count(conn, "outbox_event") == 0, "no organisation set: nothing is visible"
+        conn.rollback()
+    worker = _as("jeevora_worker", two_orgs)
+    _denied(worker, "DELETE FROM outbox_event")
+    _denied(worker, "UPDATE consent SET status = 'GRANTED'")
+    worker.dispose()
+    app = _as("jeevora_app", two_orgs)
+    with app.connect() as conn:  # AUTOCOMMIT: no transaction, so no organisation is set
+        assert _count(conn, "outbox_event") == 0
+    app.dispose()
+
+
+def test_the_worker_role_records_shadow_actions_and_cannot_change_flags(two_orgs: Runtime) -> None:
+    a = _create(two_orgs, INTEG_A, "SYN-SH-1")
+    admin_a = Actor.of("admin1", Role.ADMIN)
+    with scope_session(two_orgs.session_factory(), DEFAULT_ORG_ID) as s:
+        Services(s, two_orgs).flags.set(FeatureFlag.SHADOW_MODE, True, "pilot", admin_a)
+        s.commit()
+    worker = build_runtime(two_orgs.settings, pg.role_url("jeevora_worker", _database(two_orgs)))
+    try:
+        worker.clock.set_offset(timedelta(days=60))
+        summary = GapDetectionService(worker).run_once()
+        assert summary.suppressed >= 1 and summary.conflicts == 0
+    finally:
+        worker.engine.dispose()
+    with scope_session(two_orgs.session_factory(), DEFAULT_ORG_ID) as s:
+        assert s.scalars(select(ShadowAction).where(ShadowAction.case_id == a)).all()
+        assert s.get(CaseRecord, a).status == CaseStatus.NOTIFICATION_PENDING  # type: ignore[union-attr]
+    with scope_session(two_orgs.session_factory(), ORG_B) as s:
+        assert s.scalars(select(ShadowAction)).all() == []
+    raw = _as("jeevora_worker", two_orgs)
+    _denied(raw, "UPDATE feature_flag SET enabled = false")
+    _denied(raw, "DELETE FROM shadow_action")
+    raw.dispose()

@@ -25,6 +25,11 @@ class Actor:
     def of(cls, actor_id: str, *roles: Role, org_id: uuid.UUID = DEFAULT_ORG_ID) -> "Actor":
         return cls(actor_id, frozenset(roles), org_id)
 
+    @property
+    def is_integration(self) -> bool:
+        """A machine identity that only holds the integration role (the system actor holds every role)."""
+        return self.roles == frozenset({Role.INTEGRATION})
+
     def has_any(self, *wanted: Role) -> bool:
         return any(r in self.roles for r in wanted)
 

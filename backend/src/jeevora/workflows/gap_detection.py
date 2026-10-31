@@ -1,4 +1,5 @@
 import logging
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from jeevora.application.services import Services
 from jeevora.domain.actor import Actor
-from jeevora.domain.enums import CASE_OPEN, CaseStatus, TaskStatus, TaskType
+from jeevora.domain.enums import CASE_OPEN, CaseStatus, ShadowKind, TaskStatus, TaskType
 from jeevora.infrastructure.models import CaseRecord, Organization, TaskItem
 from jeevora.infrastructure.tenancy import scope_session
 from jeevora.runtime import Runtime
@@ -28,6 +29,8 @@ class RunSummary:
     raised: int = 0
     resolved: int = 0
     conflicts: int = 0
+    timed_out: bool = False
+    suppressed: int = 0  # shadow mode: actions recorded as "would have done" instead of done
 
 
 class GapDetectionService:
@@ -64,12 +67,23 @@ class GapDetectionService:
 
     def run_once(self) -> RunSummary:
         summary = RunSummary()
+        settings = self.rt.settings
+        deadline = time.monotonic() + settings.worker_run_timeout_seconds
         for org_id in self._organisation_ids():
             with scope_session(self.rt.session_factory(), org_id) as s:
                 case_ids = list(s.scalars(select(CaseRecord.id).where(CaseRecord.closure_status == CASE_OPEN)))
             for case_id in case_ids:
+                if time.monotonic() > deadline:
+                    summary.timed_out = True
+                    log.error(
+                        "Gap detection run exceeded its %ss budget; the rest waits for the next run",
+                        settings.worker_run_timeout_seconds,
+                    )
+                    log.info("Gap detection run: %s", summary)
+                    return summary
                 with scope_session(self.rt.session_factory(), org_id) as s:
                     try:
+                        self._limit_statement_time(s)
                         self._evaluate(Services(s, self.rt), s, case_id, summary)
                         s.commit()
                     except Exception as e:
@@ -79,12 +93,21 @@ class GapDetectionService:
         log.info("Gap detection run: %s", summary)
         return summary
 
+    def _limit_statement_time(self, s: Session) -> None:
+        """A case that makes the database stall is abandoned (and retried next run) instead of blocking the worker."""
+        ms = self.rt.settings.worker_case_timeout_ms
+        if ms and self.rt.engine.dialect.name == "postgresql":
+            s.execute(text("select set_config('statement_timeout', :ms, true)"), {"ms": str(ms)})
+
     def _evaluate(self, svc: Services, s: Session, case_id: uuid.UUID, summary: RunSummary) -> None:
         c = s.get(CaseRecord, case_id)
         if c is None or c.is_closed:
             return
         now = self.rt.clock.now()
         summary.evaluated += 1
+        if svc.flags.shadow:
+            self._evaluate_shadow(svc, c, summary, now)
+            return
         overdue = c.next_action_due_at is not None and c.next_action_due_at < now
         system = Actor.system(c.org_id)
 
@@ -110,6 +133,56 @@ class GapDetectionService:
         )
         self._reconcile(svc, s, c, R_UNASSIGNED, unassigned, reason, summary, now)
         self._escalate(svc, s, c, summary, now)
+
+    def _evaluate_shadow(self, svc: Services, c: CaseRecord, summary: RunSummary, now: datetime) -> None:
+        """The same checks as an active run, but nothing changes: each rule that would fire is recorded once per case
+        and state as a shadow action, which is what the gap report is made of."""
+        system = Actor.system(c.org_id)
+        due = c.next_action_due_at
+        overdue = due is not None and due < now
+
+        def would(kind: ShadowKind, rule: str, text: str, extra: dict[str, object] | None = None) -> None:
+            if svc.shadow.record(c.id, kind, text, f"{kind}:{c.id}:{rule}:{c.status}", system, extra):
+                summary.suppressed += 1
+
+        if overdue and c.status == CaseStatus.ACKNOWLEDGEMENT_PENDING:
+            would(
+                ShadowKind.STATE_CHANGE,
+                "ack-overdue",
+                f"Would have moved the case to OPEN_ACTION_REQUIRED: acknowledgement overdue (due {due})",
+            )
+        elif overdue and c.status == CaseStatus.REFERRAL_SENT:
+            would(
+                ShadowKind.STATE_CHANGE,
+                "referral-overdue",
+                f"Would have moved the case to REFERRAL_STALLED: referral response overdue (due {due})",
+            )
+        if overdue:
+            would(
+                ShadowKind.EXCEPTION,
+                R_OVERDUE,
+                f"Would have raised: next action overdue: {c.next_action_type}",
+                {"rule": R_OVERDUE},
+            )
+        no_owner = c.owner_id is None or svc.directory.find(c.owner_id) is None
+        if no_owner and c.owner_team_id is None:
+            would(
+                ShadowKind.EXCEPTION,
+                R_UNASSIGNED,
+                "Would have raised: no owner or team assigned",
+                {"rule": R_UNASSIGNED},
+            )
+        if due is not None and overdue:
+            overdue_hours = (now - due).total_seconds() / 3600
+            for step in svc.workflow.policy_for(c).escalation_ladder(c.status):
+                if overdue_hours >= step.after_hours:
+                    _, label = svc.ownership.escalation_assignee(c, step)
+                    would(
+                        ShadowKind.ESCALATION,
+                        f"{R_ESCALATION}-{step.level}",
+                        f"Would have escalated to {label} (level {step.level}): {c.next_action_type} is overdue",
+                        {"level": step.level, "destination": label},
+                    )
 
     def _escalate(self, svc: Services, s: Session, c: CaseRecord, summary: RunSummary, now: datetime) -> None:
         """Walks the stage's escalation ladder. Each rung raises one task for its destination while the action is

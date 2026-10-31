@@ -6,12 +6,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from jeevora.application.audit import AuditService
+from jeevora.application.features import FeatureFlags
 from jeevora.application.ownership import OwnershipService
+from jeevora.application.shadow import ShadowService
 from jeevora.domain.actor import Actor
-from jeevora.domain.enums import CASE_CLOSED, CASE_OPEN, CaseStatus
+from jeevora.domain.enums import CASE_CLOSED, CASE_OPEN, CaseStatus, ShadowKind
 from jeevora.domain.errors import ApiError
 from jeevora.infrastructure.models import CaseEvent, CaseRecord, SlaRule
 from jeevora.observability.correlation import current_correlation_id
+from jeevora.observability.metrics import instruments
 from jeevora.runtime import Runtime
 from jeevora.security.users import UserDirectory
 from jeevora.workflows.policy import WorkflowPolicy
@@ -49,6 +52,7 @@ class WorkflowService:
             raise ApiError.rule("ILLEGAL_TRANSITION", f"Transition {frm} -> {to} is not allowed")
         before = self.snapshot(c)
         now = self.rt.clock.now()
+        entered = c.updated_at  # when the case reached the state it is leaving
 
         if to == CaseStatus.OPEN_ACTION_REQUIRED:
             c.previous_status = frm
@@ -73,6 +77,10 @@ class WorkflowService:
             details["reason"] = reason
         self.record_event(c.id, "STATE_CHANGED", actor, "workflow", details)
         self.audit.record(c.id, actor, "STATE_CHANGED", before, self.snapshot(c), reason)
+        if entered is not None:
+            instruments().transition_seconds.record(
+                max((now - entered).total_seconds(), 0.0), {"from": str(frm), "to": str(to)}
+            )
 
         nxt = policy.auto_next(to)
         return c if nxt is None else self.transition(c, nxt, Actor.system(c.org_id), policy.auto_reason(to))
@@ -140,15 +148,26 @@ class WorkflowService:
             return
         previous_owner, previous_team = c.owner_id, c.owner_team_id
         team = self.ownership.team_for_role(role)
+        new_owner = c.owner_id
         if c.owner_id is None or not self.directory.has_role(c.owner_id, role):
             candidates = self.directory.with_role(role)
             members = self.ownership.member_usernames(team.id) if team is not None else set()
             pool = [u for u in candidates if u.username in members] or candidates
-            c.owner_id = (
+            new_owner = (
                 min(pool, key=lambda u: (self.ownership.open_load(u.username), u.username)).username if pool else None
             )
-        if team is not None:
-            c.owner_team_id = team.id
+        new_team = team.id if team is not None else c.owner_team_id
+        if FeatureFlags(self.session, self.rt).shadow:
+            if (new_owner, new_team) != (previous_owner, previous_team) and c.id is not None:
+                ShadowService(self.session, self.rt).record(
+                    c.id, ShadowKind.ASSIGN_OWNER,
+                    f"Would have assigned {new_owner or 'the team queue'} for stage {to} (role {role})",
+                    f"assign:{c.id}:{to}", Actor.system(c.org_id),
+                    {"from": previous_owner, "to": new_owner, "teamId": new_team, "stage": to},
+                )  # fmt: skip
+            return
+        c.owner_id = new_owner
+        c.owner_team_id = new_team
         if (c.owner_id, c.owner_team_id) != (previous_owner, previous_team) and c.id is not None:
             basis = {"from": previous_owner, "to": c.owner_id, "basis": f"role:{role}"}
             self.record_event(c.id, "OWNER_ASSIGNED", Actor.system(c.org_id), "workflow", basis)

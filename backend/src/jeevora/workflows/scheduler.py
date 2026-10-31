@@ -2,18 +2,20 @@ import asyncio
 import logging
 
 from jeevora.runtime import Runtime
-from jeevora.workflows.gap_detection import GapDetectionService
+from jeevora.workflows.worker_cycle import WorkerCycle
 
 log = logging.getLogger(__name__)
 
 
 async def gap_detection_worker(rt: Runtime) -> None:
-    """Background loop for deadline and escalation checks. Runs the blocking work off the event loop."""
-    gap = GapDetectionService(rt)
-    interval = rt.settings.gap_interval_seconds
+    """In-process background loop (development and demos): outbox dispatch, deadline checks and audit verification.
+
+    Production runs `jeevora-worker` as its own deployment instead. Blocking work runs off the event loop.
+    """
+    cycle = WorkerCycle(rt, run_gap_immediately=False)
     while True:
-        await asyncio.sleep(interval)
+        await asyncio.sleep(rt.settings.outbox_interval_seconds)
         try:
-            await asyncio.to_thread(gap.run_scheduled)
+            await asyncio.to_thread(cycle.tick)
         except Exception:
-            log.exception("Gap detection run failed; will retry on the next interval")
+            log.exception("Worker tick failed; will retry")

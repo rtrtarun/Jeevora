@@ -906,11 +906,11 @@ No Snyk project, organization, scan URL, report, issue list, or baseline was sup
 | Backend dependencies | CI job `security (python)`: `pip-audit` on the locked set, CycloneDX SBOM artifact | Configured. Local run: no vulnerabilities in 124 packages. Not yet run on a runner |
 | Container image | CI jobs `trivy-image` (API, web), `trivy-fs` | Configured. Local run: API image clean; web image was 3 critical and 57 high on `nginx:1.27-alpine`, now rebuilt on `nginx-unprivileged` with `apk upgrade`, clean and non-root |
 | Infrastructure as code | `trivy config` (non-blocking), `az bicep build` | Bicep files compile; Trivy configuration scan reported only the (now fixed) missing `USER` |
-| Code analysis | `bandit` (fails on medium and high), CodeQL (Python, TypeScript), gitleaks (full history) | Configured. Local run: bandit 0 medium or high, gitleaks clean after two narrow allowlists. CodeQL not run |
+| Code analysis | `bandit` (fails on medium and high), Semgrep (Python, TypeScript), gitleaks (full history) | Configured. Local run: bandit 0 medium or high, gitleaks clean after two narrow allowlists. CI run 41054669361 on GitHub: all jobs green. Semgrep: 0 findings locally with three DDL false-positive rules excluded |
 | DAST | CI job `dast`: OWASP ZAP API scan and web baseline, triage in `.zap/rules.tsv` | Run locally against SQLite (passive); findings fixed or triaged. Not yet run on a runner against the compose stack |
 | SBOM | CycloneDX JSON for backend and frontend, uploaded as workflow artifacts | Generated locally (48 and 5 components); publication location is the CI artifact store |
 
-> No Snyk project was supplied; Trivy, pip-audit, bandit, CodeQL and gitleaks are used instead. These are local results,
+> No Snyk project was supplied; Trivy, pip-audit, bandit, Semgrep and gitleaks are used instead. These are local results,
 > not links to published reports: add the CI run URLs here after the first run on GitHub.
 
 > Add links only after scans exist and access is confirmed. Do not state that scans passed or vulnerabilities were resolved without the actual reports.
@@ -982,6 +982,9 @@ The status records design intent, not implementation completion.
 | D-024 | Rate limits in three layers: WAF, nginx, and per-identity budgets in the API (in-process). | D2 rules out a shared counter store; the API alone knows the identity (docs/adr/0005). | Implemented (P1.5); WAF policy not yet deployed |
 | D-025 | Log redaction is allowlist first, patterns second, with canary tests. | Free text cannot be recognised by pattern (docs/adr/0006). | Implemented (P1.7) |
 | D-026 | The token carries the organisation; leavers are deactivated in Jeevora as well as blocked in Auth0. | Resolves the open claim-to-organisation question; a still-valid token must stop working at once (`infra/auth0/README.md`). | Implemented in code (P1.10); tenant not yet configured |
+| D-027 | Feature flags are per-organisation overrides in the database (no row means the default); shadow mode is one of them. In shadow mode intake and detection run, but approving a send is refused (409 `SHADOW_MODE`), automatic owner assignment and escalation are not done, and each is recorded once as a "would have done" row for the pilot report. A deployment-level `JEEVORA_AI_ENABLED=false` cannot be overridden by a flag. | Implements D-016 and lets operators switch a failing integration or the model off without a deploy. | Implemented (P2.6, P2.7); not yet tried in a pilot |
+| D-028 | A rollback runs the previous image on the new schema and never downgrades the database, so migrations only expand until a later release declares a contract step; stored enum values must be readable by the previous release; `/ready` accepts a newer schema. | Makes "re-deploy the previous image" a tested procedure instead of a hope; found and fixed a real incompatibility (`QUEUED`). | Implemented (P2.10); CI job not yet run on GitHub |
+| D-029 | Telemetry is OpenTelemetry over OTLP to a collector; alerts are Prometheus-format rules (portable to Azure Monitor managed Prometheus) kept in the repository, unit-tested with promtool and drilled live; spans and metrics never carry patient data. | Meets the observability requirements without tying the code to one vendor; alert rules become reviewable, testable code. | Implemented (P2.4, P2.5); no collector deployed to Azure yet |
 
 ## 11. Implementation Details
 

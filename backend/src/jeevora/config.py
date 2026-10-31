@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     db_require_restricted_role: bool | None = None
     # Local convenience only. Production applies migrations with `jeevora-migrate` before rolling out the API.
     auto_migrate: bool = True
+    # Rollback: when the database is at a revision this build does not know (a newer release migrated it), stay ready.
+    # Safe because migrations are expand-and-contract (docs/ARCHITECTURE.md 12.3, checked in CI by `rollback-check`).
+    allow_newer_schema: bool = True
 
     auth_mode: Literal["demo", "oidc"] = "demo"
     demo_password: str = "jeevora-demo"
@@ -65,6 +68,20 @@ class Settings(BaseSettings):
     # In-process deadline worker. Production runs `jeevora-worker` as its own deployment instead.
     gap_enabled: bool = True
     gap_interval_seconds: float = 60
+
+    # Outbox (plan P2.1-P2.3). The dispatcher runs in `jeevora-worker`; `outbox_inline_dispatch` also drains the events
+    # an API request just queued, so the reviewer sees the outcome at once (the worker still retries and recovers).
+    outbox_inline_dispatch: bool = True
+    outbox_batch_size: int = Field(default=25, ge=1, le=500)
+    outbox_max_attempts: int = Field(default=5, ge=1, le=20)
+    outbox_backoff_base_seconds: float = Field(default=30, ge=0)
+    outbox_backoff_max_seconds: float = Field(default=3600, ge=0)
+    outbox_lock_seconds: float = Field(default=120, gt=0)  # a claim older than this is treated as a crashed worker
+    outbox_interval_seconds: float = Field(default=5, gt=0)
+    outbox_hold_seconds: float = Field(default=60, gt=0)  # how often a send held by a feature flag is looked at again
+    worker_stale_seconds: float = Field(default=180, gt=0)  # a heartbeat older than this means the worker has stalled
+    worker_run_timeout_seconds: float = Field(default=300, gt=0)  # one gap-detection run may not exceed this budget
+    worker_case_timeout_ms: int = Field(default=15_000, ge=0)  # PostgreSQL statement timeout per evaluated case
 
     # `enforce`: no patient contact without recorded consent, and no model provider without AI-assistance consent.
     consent_mode: Literal["off", "enforce"] = "enforce"
@@ -117,6 +134,16 @@ class Settings(BaseSettings):
 
     log_format: Literal["text", "json"] | None = None  # default: json in production
     log_level: str = "INFO"
+
+    # OpenTelemetry (plan P2.4). Off by default: nothing is exported and the instruments are no-ops. The endpoint is an
+    # OTLP/HTTP collector base URL (e.g. http://otel-collector:4318); the standard OTEL_EXPORTER_OTLP_* variables
+    # still apply when it is not set.
+    otel_enabled: bool = False
+    otel_endpoint: str | None = None
+    otel_service_name: str = "jeevora-api"
+    otel_traces_sample_ratio: float = Field(default=1.0, ge=0, le=1)
+    otel_metric_interval_seconds: float = Field(default=15, gt=0)
+    metrics_collect_seconds: float = Field(default=30, gt=0)  # how often the worker refreshes queue and overdue gauges
 
     @property
     def audit_key_bytes(self) -> bytes:

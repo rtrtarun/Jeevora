@@ -2,6 +2,8 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
@@ -15,6 +17,16 @@ log = logging.getLogger("jeevora.request")
 
 def current_correlation_id() -> str | None:
     return _correlation_id.get()
+
+
+@contextmanager
+def use_correlation_id(cid: str | None) -> Iterator[None]:
+    """Runs a block under an existing correlation ID, e.g. a worker handling an event queued by a request."""
+    token = _correlation_id.set(cid)
+    try:
+        yield
+    finally:
+        _correlation_id.reset(token)
 
 
 class CorrelationIdMiddleware:

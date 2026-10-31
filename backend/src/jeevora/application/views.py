@@ -10,8 +10,12 @@ from jeevora.domain.enums import (
     CaseStatus,
     DeliveryStatus,
     EvidenceType,
+    FeatureFlag,
+    OutboxKind,
+    OutboxStatus,
     OutcomeStatus,
     Pathway,
+    ShadowKind,
     TaskStatus,
     TaskType,
 )
@@ -121,6 +125,74 @@ class CommunicationView(CamelModel):
     missing_information: list[str]
     created_by: str | None = None
     created_at: datetime
+
+
+class OutboxEventView(CamelModel):
+    id: uuid.UUID
+    case_id: uuid.UUID | None = None
+    kind: OutboxKind
+    aggregate_id: uuid.UUID | None = None
+    status: OutboxStatus
+    attempts: int
+    max_attempts: int
+    available_at: datetime
+    last_error: str | None = None
+    correlation_id: str | None = None
+    created_at: datetime
+    processed_at: datetime | None = None
+
+
+class WorkerView(CamelModel):
+    worker_id: str
+    started_at: datetime
+    last_beat_at: datetime
+    seconds_since_beat: float
+    stale: bool
+    loops: int
+    last_summary: dict[str, Any] | None = None
+
+
+class FeatureFlagView(CamelModel):
+    flag: FeatureFlag
+    description: str
+    enabled: bool
+    default: bool
+    overridden: bool
+    locked_by_configuration: bool = False  # the deployment forbids turning it on (e.g. JEEVORA_AI_ENABLED=false)
+    reason: str | None = None
+    updated_by: str | None = None
+    updated_at: datetime | None = None
+
+
+class ShadowActionView(CamelModel):
+    id: uuid.UUID
+    case_id: uuid.UUID | None = None
+    kind: ShadowKind
+    description: str
+    details: dict[str, Any]
+    created_at: datetime
+
+
+class ShadowReport(CamelModel):
+    """What shadow mode would have done: totals per kind and the newest entries."""
+
+    shadow_mode: bool
+    counts: dict[str, int]
+    items: list[ShadowActionView]
+    page: int
+    size: int
+    total: int
+
+
+class OperationsStatus(CamelModel):
+    """What an operator needs to see at a glance: is the worker alive, is the outbox draining, is anything stuck."""
+
+    healthy: bool
+    workers: list[WorkerView]
+    outbox_counts: dict[str, int]
+    oldest_pending_age_seconds: float | None = None
+    dead_letters: int
+    problems: list[str]
 
 
 class ClosureCheck(CamelModel):

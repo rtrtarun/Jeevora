@@ -124,6 +124,17 @@ class DraftRejectCommand(CamelModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
+class OutboxDecisionCommand(CamelModel):
+    """Why an administrator replays or discards a dead-lettered event; recorded in the audit trail."""
+
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
+
+
+class SetFeatureFlagCommand(CamelModel):
+    enabled: bool
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
+
+
 class CreateTaskCommand(CamelModel):
     description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     assigned_owner_id: UserName | None = None

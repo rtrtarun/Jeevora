@@ -7,10 +7,13 @@ test or a live check; **Partial** = implemented with a stated limitation; **Simu
 Backend: Python 3.12, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL (SQLite for local/test). Frontend: React + TypeScript.
 Verification: `just ci` (ruff, mypy, backend tests, web build); `just check` / `just prod-check <host>` for a running instance.
 
-## Current position (end of stage P1)
+## Current position (P2 in progress: everything except the delivery pipeline, P2.8)
 
-Stages S0, P0 and P1 are built. Nothing in P2 or P3 has been started. The folder is not a git repository, so nothing is
-committed or deployed.
+Stages S0, P0 and P1 are built (P1.10 waits for a real Auth0 tenant). In P2 the outbox, retries and dead letter, and
+worker health (P2.1 to P2.3), telemetry and alerts (P2.4, P2.5), feature flags and shadow mode (P2.6, P2.7), and
+resilience tests with a load baseline and the rollback rule with its CI check (P2.9, P2.10) are built. The delivery
+pipeline (P2.8) is not started: it needs a staging environment. P3 has not been started. Nothing has been pushed from
+this working copy since the last GitHub run.
 
 | Stage | Items | State |
 |---|---|---|
@@ -19,22 +22,29 @@ committed or deployed.
 | P1.2, P1.3 | permission matrix and team scope, patient consent | Done |
 | P1.4 | tamper-evident audit (hash chain, triggers, verification) | Done |
 | P1.5, P1.6, P1.7 | rate limits and timeouts, Key Vault secrets, log redaction | Done |
-| P1.9 | abuse-case tests, ZAP triage, five findings fixed | In progress: `dast` CI job not run on a runner |
-| P1.8 | CI scans, SBOMs, CodeQL, Dependabot | In progress: not run on GitHub yet |
+| P1.9 | abuse-case tests, ZAP triage, five findings fixed | Done (`dast` job green on GitHub Actions, 2026-10-30) |
+| P1.8 | CI scans, SBOMs, Semgrep, Dependabot | Done (all 11 `ci` jobs green on `main`, Dependabot ran; CodeQL dropped, see below) |
 | P1.10 | identity: organisation mapping, leaver switch, Auth0 as code, verification script | In progress: **not applied to a real Auth0 tenant** |
 | P1.11 | database roles, backups, restore drill | Done (drill run locally, not on the production server) |
-| P2 (10 items), P3 (6 items) | outbox, retries, telemetry, alerts, flags, shadow mode, pipeline, load tests; analytics, communication model, real AI provider, dashboard filters, frontend hardening, integration ports | Not started |
+| P2.1, P2.2, P2.3 | outbox, retries and dead letter, worker health | Done (tested on SQLite and PostgreSQL as the app and worker roles) |
+| P2.6, P2.7 | feature flags, shadow mode | Done (API only, no admin page; not tried in a pilot) |
+| P2.9, P2.10 | resilience tests, load baseline, rollback rule and check | Done locally; the `rollback-check` CI job has not run on GitHub yet |
+| P2.4, P2.5 | OpenTelemetry traces and metrics, alert rules with runbook, live drill | Done locally (collector and Prometheus in Docker); not deployed to Azure, the `alerts` CI job has not run on GitHub |
+| P2.8 | delivery pipeline | Not started (needs a staging environment) |
+| P3 (6 items) | analytics, communication model, real AI provider, dashboard filters, frontend hardening, integration ports | Not started |
 
-**Verified:** 604 backend tests pass on SQLite (12 PostgreSQL-only skipped) and 616 on PostgreSQL as the restricted
-role (`just test-pg`), including the 10 OAuth flow tests (local sockets work now); `ruff` and `mypy` are clean; the
+**Verified:** 684 backend tests pass on SQLite (15 PostgreSQL-only skipped) and 699 on PostgreSQL as the restricted
+role (`just test-pg`, including the worker role sending the outbox for two organisations), including the 10 OAuth flow tests (local sockets work now); `ruff` and `mypy` are clean; the
 frontend builds (checked in a clean copy; the repository's own `node_modules` lacks the macOS Rollup binary). Run live
 on PostgreSQL 16: `jeevora-migrate` as the owner, the API and the worker as their restricted roles, the restore drill with
 negative controls, `scripts/verify_oidc.py` against the local dev identity provider, the hardened web image (non-root,
 security headers, Trivy clean). The production configuration check was run inside the built image.
 
 **Not verified:**
-- Nothing has run on GitHub Actions (CI, CodeQL, Dependabot, `dast`); workflows only pass `actionlint` and their commands
-  were run locally. ZAP ran passively against SQLite, not the compose stack on PostgreSQL.
+- CI on GitHub Actions (run 41054669361 on `main`) passed all jobs, including `dast`, Trivy, gitleaks and the PostgreSQL job. The
+  Semgrep step added afterwards has run locally only until it is pushed. CodeQL is removed: code scanning needs a public
+  repository or GitHub Advanced Security, and the repository is private (bandit and Semgrep cover SAST). ZAP ran passively
+  against SQLite, not the compose stack on PostgreSQL.
 - Key Vault was tried against a simulated vault only; the two Bicep files compile but were never deployed.
 - Auth0: no tenant, so no real sign-in (B1, B2). The restore drill has not been run on the production server.
 - The frontend changes for P0 and consent were never opened in a browser; the new web CSP was checked by headers only.
@@ -78,7 +88,8 @@ P1.9 and P1.10 can be marked Done. After that: P2 (reliability and operations).
 | Optimistic concurrency | Built | `expectedVersion` plus ORM version column, `409 STALE_VERSION` |
 | Idempotent intake | Built | unique `(source_system, external_event_id)` |
 | Closure validation with specific missing requirements | Built | `application/closure.py` |
-| Tables `role`, `user_role`, `approval_request`, `approval_decision`, `outbox_event` | Not built | roles live in `app_user.roles`; approvals in `communication` |
+| Tables `role`, `user_role`, `approval_request`, `approval_decision` | Not built | roles live in `app_user.roles`; approvals in `communication` |
+| Table `outbox_event` | Built | P2.1, migration 0010; ARCHITECTURE.md 8.2a |
 | Table `owner_assignment` | Built (as `ownership_history`) | insert-only history of every owner or team change and referral hand-off; migration 0005 |
 | Tables `organization` (the plan's `tenant`), `team`, `team_member`, `workflow_definition`, `workflow_stage`, `workflow_transition`, `sla_rule`, `evidence_rule`, `escalation_rule` | Built | migrations 0002, 0003, 0005; the policy is loaded from them (`workflows/registry.py`); `tests/integration/test_workflow_definition_seed.py` keeps stored rows and frozen snapshots equal |
 | Versioned workflow definitions (v1 retired, v2 current), cases pinned to a version | Built | migration 0003; `GET /workflows` lists them read-only; publishing a version is a migration |
@@ -107,8 +118,8 @@ P1.9 and P1.10 can be marked Done. After that: P2 (reliability and operations).
 | Queue categories | Partial | Unassigned (no person and no team), Overdue, Exception (now includes information requested, alternative provider and missed appointment); not due-soon, human review, integration failure |
 | Escalation chains | Built | ladder per stage (`escalation_rule`), destinations team lead and administrator, `ESCALATED` events; `tests/integration/test_ownership_escalation.py` |
 | Team queues, teams and members, hand-off history | Built | `POST /teams`, `/teams/{code}/members`, `GET /cases/{id}/ownership-history`; ARCHITECTURE.md 8.7a |
-| Worker dashboard | Not built | worker visible through logs only |
-| Retry limits, dead-letter handling, outbox | Not built | failed run is logged and retried next interval |
+| Worker dashboard | Partial | `GET /operations/status` (heartbeats, outbox lag, dead letters); no UI page |
+| Retry limits, dead-letter handling, outbox | Built | P2.1, P2.2; `tests/integration/test_outbox.py`; replay and discard are API only |
 
 ## Phase 4: AI assistance and orchestration
 
@@ -187,8 +198,9 @@ Not built. No tool use case approved. The seam would be `agents/` with an allow-
 | Correlation ID through logs, events, audit | Built | |
 | Structured JSON logs, redacted | Built | default in production; one redaction filter on every handler |
 | Liveness, readiness | Built | `/health`, `/ready` |
-| Audit-chain verification as a signal | Built | `AUDIT_CHAIN_OK` / `AUDIT_CHAIN_BROKEN` (CRITICAL) from the worker; alert rule itself is P2.5 |
-| Metrics, traces, dashboards, alerts | Not built | |
+| Audit-chain verification as a signal | Built | `AUDIT_CHAIN_OK` / `AUDIT_CHAIN_BROKEN` (CRITICAL) from the worker; alert rule `JeevoraAuditChainBroken` (P2.5) |
+| Metrics, traces, alerts | Built | P2.4, P2.5; `infra/monitoring/` (collector config, rules, tests, runbook) |
+| Dashboards | Not built | no Grafana or Azure workbook yet |
 
 ## Phase 11: CI/CD and deployment
 
@@ -198,7 +210,7 @@ Not built. No tool use case approved. The seam would be `agents/` with an allow-
 | Versioned images, one image for API/worker/migrate | Built | `backend/Dockerfile`, `just images` |
 | Migrations as a release step, expand-only policy | Built | `jeevora-migrate`, `just prod-migrate` |
 | Deployment, verification, rollback commands | Built | `just prod-deploy`, `just prod-check`, `just prod-rollback` (verified on a throwaway PostgreSQL) |
-| SBOM, image scanning, SAST, dependency and secret scanning | Built | CI jobs, CodeQL, Dependabot, `just security`; results from local runs are in the plan's progress log; not yet run on GitHub |
+| SBOM, image scanning, SAST, dependency and secret scanning | Built | CI jobs (bandit, Semgrep), Dependabot, `just security`; CI ran green on GitHub for everything except the later Semgrep step |
 | Deploy to a managed platform | Not built | target platform undecided |
 
 ## Phases 12-13: Rollout and rollback
@@ -208,7 +220,7 @@ Not built. No tool use case approved. The seam would be `agents/` with an allow-
 | Local/automated testing stage, controlled demo (seeded dataset) | Built | `just ci`, `just up` |
 | Application rollback by image tag | Built | `just prod-rollback` |
 | AI rollback | Built | `JEEVORA_AI_ENABLED=false`; existing drafts and audit preserved |
-| Shadow mode, staged enablement, more feature flags | Not built | rollout concepts, not code |
+| Shadow mode, feature flags | Built | P2.6, P2.7; ARCHITECTURE.md 8.2b; staged enablement per team is not built |
 | Database rollback | By design | forward-only migrations; roll-forward fixes |
 
 ## Phase 14: MVP completion scenario

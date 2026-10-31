@@ -8,9 +8,10 @@ from jeevora.application.access import require_write
 from jeevora.application.audit import AuditService
 from jeevora.application.commands import AssignCommand, CreateCaseCommand, CreateTaskCommand, UpdateTaskCommand
 from jeevora.application.consent import ConsentService
+from jeevora.application.features import FeatureFlags
 from jeevora.application.guards import require_open, require_text, require_version
 from jeevora.domain.actor import Actor
-from jeevora.domain.enums import CaseStatus, Role, TaskStatus, TaskType
+from jeevora.domain.enums import CaseStatus, FeatureFlag, Role, TaskStatus, TaskType
 from jeevora.domain.errors import ApiError
 from jeevora.domain.permissions import Permission
 from jeevora.infrastructure.models import CaseRecord, TaskItem, Team
@@ -51,6 +52,8 @@ class CaseService:
     def create(self, cmd: CreateCaseCommand, actor: Actor) -> CreateResult:
         """Creates a case from a validated synthetic result event; repeated delivery of the same event is a no-op."""
         actor.authorize(Permission.CREATE_CASE)
+        if actor.is_integration:
+            FeatureFlags(self.session, self.rt).require(FeatureFlag.INTEGRATION_RESULT_FEED, "The result feed")
         if cmd.external_event_id is not None:
             existing = self.session.scalar(
                 select(CaseRecord).where(

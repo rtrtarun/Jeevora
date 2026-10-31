@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
-from jeevora.api import auth, cases, drafts, health, platform
+from jeevora.api import auth, cases, drafts, health, operations, platform
 from jeevora.api.errors import register_error_handlers
 from jeevora.api.middleware import (
     BodySizeLimitMiddleware,
@@ -23,6 +23,7 @@ from jeevora.infrastructure.migrate import upgrade_schema
 from jeevora.infrastructure.roles import check_database_role
 from jeevora.observability.correlation import CorrelationIdMiddleware
 from jeevora.observability.logging import configure_logging
+from jeevora.observability.telemetry import configure_telemetry
 from jeevora.runtime import Runtime, build_runtime
 from jeevora.security.users import UserDirectory
 from jeevora.seed import SyntheticDataSeeder
@@ -63,6 +64,8 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
                 worker.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await worker
+            if (telemetry := getattr(app.state, "telemetry", None)) is not None:
+                telemetry.shutdown()
             rt.engine.dispose()
 
     docs = s.docs_on
@@ -77,7 +80,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     app.state.runtime = rt
     register_error_handlers(app)
     app.include_router(health.router)
-    api_routers = (auth.router, cases.router, drafts.router, platform.router)
+    api_routers = (auth.router, cases.router, drafts.router, platform.router, operations.router)
     for router in api_routers:
         app.include_router(router, prefix=API_PREFIX)
     if s.legacy_api_alias:
@@ -101,4 +104,5 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     )
     if s.trusted_hosts:
         app.add_middleware(ProbeFriendlyTrustedHost, allowed_hosts=s.trusted_hosts)
+    app.state.telemetry = configure_telemetry(s, app=app, engine=rt.engine)  # None unless JEEVORA_OTEL_ENABLED
     return app

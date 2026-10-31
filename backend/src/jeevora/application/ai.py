@@ -11,10 +11,12 @@ from jeevora.application.access import can_read
 from jeevora.application.audit import AuditService
 from jeevora.application.consent import ConsentService
 from jeevora.application.evidence import EvidenceService
+from jeevora.application.features import FeatureFlags
 from jeevora.domain.actor import Actor
-from jeevora.domain.enums import ConsentPurpose
+from jeevora.domain.enums import ConsentPurpose, FeatureFlag
 from jeevora.domain.errors import ApiError
 from jeevora.infrastructure.models import CaseEvent, CaseRecord
+from jeevora.observability.metrics import instruments
 from jeevora.runtime import Runtime
 
 log = logging.getLogger(__name__)
@@ -42,6 +44,7 @@ class AiOrchestrator:
         self.rt = rt
         self.evidence = evidence
         self.audit = audit
+        self.flags = FeatureFlags(session, rt)
 
     def build_context(self, c: CaseRecord) -> CaseContext:
         raw = self.session.scalars(
@@ -79,16 +82,21 @@ class AiOrchestrator:
             raise ApiError.not_found("Case")
         ctx = self.build_context(c)
         result: SummaryResult
-        if not self.rt.settings.ai_enabled:
-            result = self._summary_fallback(ctx, "AI disabled by configuration; deterministic template used")
+        outcome = "ok"
+        if not self.flags.enabled(FeatureFlag.AI_ASSISTANCE):
+            outcome = "disabled"
+            result = self._summary_fallback(ctx, "AI is switched off; deterministic template used")
         elif (refusal := self._ai_consent_refusal(c)) is not None:
+            outcome = "consent"
             result = self._summary_fallback(ctx, refusal)
         else:
             try:
                 result = self._validate_summary(ctx, self._primary().summarize(ctx))
             except Exception:
                 log.warning("AI provider failed; using template fallback", exc_info=True)
+                outcome = "provider_error"
                 result = self._summary_fallback(ctx, "AI provider unavailable; deterministic template used")
+        instruments().ai_requests.add(1, {"outcome": outcome, "kind": "summary"})
         self.audit.record(
             case_id, actor, "AI_SUMMARY", None,
             {"generatedBy": result.generated_by, "fallback": result.fallback, "facts": len(result.facts)}, None,
@@ -98,16 +106,21 @@ class AiOrchestrator:
     def draft(self, c: CaseRecord, actor: Actor) -> DraftResult:
         ctx = self.build_context(c)
         result: DraftResult
-        if not self.rt.settings.ai_enabled:
-            result = self._draft_fallback(ctx, "AI disabled by configuration; deterministic template used")
+        outcome = "ok"
+        if not self.flags.enabled(FeatureFlag.AI_ASSISTANCE):
+            outcome = "disabled"
+            result = self._draft_fallback(ctx, "AI is switched off; deterministic template used")
         elif (refusal := self._ai_consent_refusal(c)) is not None:
+            outcome = "consent"
             result = self._draft_fallback(ctx, refusal)
         else:
             try:
                 result = self._validate_draft(ctx, self._primary().draft_communication(ctx))
             except Exception as e:
                 log.warning("AI output unavailable or rejected; using template fallback: %s", type(e).__name__)
+                outcome = "provider_error"
                 result = self._draft_fallback(ctx, "AI output unavailable or rejected; deterministic template used")
+        instruments().ai_requests.add(1, {"outcome": outcome, "kind": "draft"})
         self.audit.record(
             c.id, actor, "AI_DRAFT", None, {"generatedBy": result.generated_by, "fallback": result.fallback}, None
         )

@@ -1,7 +1,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from jeevora.application.access import read_condition, require_write
@@ -9,11 +9,14 @@ from jeevora.application.ai import AiOrchestrator
 from jeevora.application.audit import AuditService
 from jeevora.application.consent import ConsentService
 from jeevora.application.evidence import EvidenceService
+from jeevora.application.features import FeatureFlags
+from jeevora.application.outbox import OutboxService
 from jeevora.application.pagination import paginate_query
 from jeevora.application.queries import communication_view
+from jeevora.application.shadow import ShadowService
 from jeevora.application.views import CommunicationView, PageResponse
 from jeevora.domain.actor import Actor
-from jeevora.domain.enums import ApprovalStatus, CaseStatus, ConsentPurpose, DeliveryStatus, EvidenceType
+from jeevora.domain.enums import ApprovalStatus, CaseStatus, ConsentPurpose, DeliveryStatus, OutboxKind, ShadowKind
 from jeevora.domain.errors import ApiError
 from jeevora.domain.permissions import Permission
 from jeevora.infrastructure.models import CaseRecord, Communication
@@ -26,7 +29,8 @@ _OPEN = (ApprovalStatus.DRAFT, ApprovalStatus.EDITED)
 class DraftService:
     """Human-in-the-loop communication drafts.
 
-    Nothing is sent until an authorised reviewer approves, and the case state is revalidated at approval time.
+    Nothing is sent until an authorised reviewer approves, and the case state is revalidated at approval time. Approval
+    queues the send in the outbox (same transaction); the dispatcher sends it and records the delivery result.
     """
 
     def __init__(
@@ -38,8 +42,10 @@ class DraftService:
         evidence: EvidenceService,
         audit: AuditService,
         consent: ConsentService,
+        outbox: OutboxService,
     ) -> None:
         self.consent = consent
+        self.outbox = outbox
         self.session = session
         self.rt = rt
         self.ai = ai
@@ -100,8 +106,7 @@ class DraftService:
         m = self._open_draft(draft_id)
         self._require_team(m, actor)
         before = {"approvalStatus": m.approval_status, "length": len(m.draft_text)}
-        m.draft_text = text.strip()
-        m.approval_status = ApprovalStatus.EDITED
+        self._decide(m, ApprovalStatus.EDITED, draft_text=text.strip())
         self.audit.record(
             m.case_id, actor, "DRAFT_EDITED", before,
             {"approvalStatus": m.approval_status, "length": len(m.draft_text)}, None,
@@ -113,7 +118,7 @@ class DraftService:
         actor.authorize(Permission.APPROVE_COMMUNICATION)
         m = self._open_draft(draft_id)
         self._require_team(m, actor)
-        m.approval_status = ApprovalStatus.REJECTED
+        self._decide(m, ApprovalStatus.REJECTED)
         self.audit.record(m.case_id, actor, "DRAFT_REJECTED", None, {"draftId": draft_id}, reason)
         self._event(m.case_id, "DRAFT_REJECTED", actor, {"draftId": draft_id})
         return m
@@ -121,8 +126,8 @@ class DraftService:
     def approve(self, draft_id: uuid.UUID, simulated_delivery: str | None, actor: Actor) -> Communication:
         """Consequential action.
 
-        Revalidates that the case is still awaiting notification, executes only the bounded send through the
-        adapter, and records approval and delivery separately.
+        Revalidates that the case is still awaiting notification and queues only the bounded send. The dispatcher
+        sends it and records delivery separately from approval.
         """
         actor.authorize(Permission.APPROVE_COMMUNICATION)
         if simulated_delivery is not None and simulated_delivery.upper() not in ("DELIVERED", "FAILED"):
@@ -143,34 +148,55 @@ class DraftService:
             raise ApiError.conflict(
                 "STALE_DRAFT", f"The case moved to {c.status}; this draft is stale, refresh and review again"
             )
+        if FeatureFlags(self.session, self.rt).shadow:
+            ShadowService(self.session, self.rt).record_standalone(
+                c.id, ShadowKind.SEND_NOTIFICATION, "Would have approved the draft and sent the notification",
+                f"approve:{draft_id}", actor, {"draftId": draft_id, "channel": m.channel},
+            )  # fmt: skip
+            raise ApiError.conflict(
+                "SHADOW_MODE", "Shadow mode is on: this was recorded as 'would have done' and nothing was sent"
+            )
         decision = self.consent.check(c.synthetic_patient_id, ConsentPurpose.NOTIFICATION, m.channel)
         if not decision.allowed:
             self.consent.block_contact(c, decision, actor)
             raise ApiError.rule("CONSENT_REQUIRED", f"{decision.reason}; a human outreach task was opened")
-        m.approval_status = ApprovalStatus.APPROVED
-        m.approved_by = actor.id
-        outcome = self.rt.communication.send(m, simulated_delivery)
-        m.delivery_status = outcome
-        m.sent_at = self.rt.clock.now()
+        self._decide(m, ApprovalStatus.APPROVED, approved_by=actor.id, queued_at=self.rt.clock.now())
+        self.outbox.enqueue(
+            OutboxKind.NOTIFICATION_SEND,
+            c.id,
+            m.id,
+            f"notification:{m.id}",
+            {"simulatedDelivery": simulated_delivery},
+            actor,
+        )
 
-        details: dict[str, Any] = {"draftId": draft_id, "deliveryStatus": outcome}
+        details: dict[str, Any] = {"draftId": draft_id, "deliveryStatus": DeliveryStatus.QUEUED}
         self.audit.record(c.id, actor, "DRAFT_APPROVED", None, details, None)
         self._event(c.id, "DRAFT_APPROVED", actor, details)
-        if outcome == DeliveryStatus.DELIVERED:
-            self.evidence.record(c.id, EvidenceType.NOTIFICATION_DELIVERED, f"communication:{draft_id}", actor)
-            self.workflow.transition(
-                c, CaseStatus.NOTIFICATION_SENT, actor, "Approved notification delivered (simulated)"
-            )
-        else:
-            self.workflow.transition(
-                c, CaseStatus.NOTIFICATION_FAILED, actor, "Approved notification failed to deliver (simulated)"
-            )
         return m
 
     def _require_team(self, m: Communication, actor: Actor) -> None:
         c = self.session.get(CaseRecord, m.case_id)
         if c is not None:
             require_write(self.session, self.rt, c, actor)
+
+    def _decide(self, m: Communication, to: ApprovalStatus, **values: Any) -> None:
+        """Moves an open draft on only if nobody else has, in the database, not on what this request read earlier.
+
+        Of two overlapping decisions (two approvals, or an edit racing an approval) exactly one wins and the other
+        gets `ALREADY_DECIDED`: a draft is never approved twice and its text cannot change after approval.
+        """
+        done = self.session.execute(
+            update(Communication)
+            .where(Communication.id == m.id, Communication.approval_status.in_(_OPEN))
+            .values(approval_status=to, **values)
+            .execution_options(synchronize_session=False)
+        )
+        if done.rowcount != 1:  # type: ignore[attr-defined]
+            raise ApiError.conflict(
+                "ALREADY_DECIDED", "The draft was decided by someone else while you were reviewing it"
+            )
+        self.session.refresh(m)
 
     def _open_draft(self, draft_id: uuid.UUID) -> Communication:
         m = self.session.get(Communication, draft_id)

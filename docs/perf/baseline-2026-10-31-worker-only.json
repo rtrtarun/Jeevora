@@ -1,0 +1,109 @@
+{
+  "measured_at": "2026-10-31T07:39:54+00:00",
+  "git_commit": "5cdc65c",
+  "config": {
+    "users": 8,
+    "duration_s": 60,
+    "api_processes": 2,
+    "worker_processes": 1,
+    "database": "postgresql (throwaway container)",
+    "inline_outbox_dispatch": false
+  },
+  "machine": {
+    "platform": "macOS-27.0.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu_count": 18,
+    "python": "3.9.6"
+  },
+  "care_loops_completed": 104,
+  "elapsed_s": 62.9,
+  "result": {
+    "requests": 728,
+    "errors": 0,
+    "error_rate": 0.0,
+    "requests_per_second": 11.6,
+    "overall": {
+      "p50_ms": 20.2,
+      "p95_ms": 50.9,
+      "p99_ms": 115.9
+    },
+    "operations": {
+      "act: record acknowledgement": {
+        "count": 104,
+        "errors": 0,
+        "p50_ms": 34.9,
+        "p95_ms": 65.0,
+        "p99_ms": 91.4,
+        "max_ms": 94.4
+      },
+      "draft: approve and send": {
+        "count": 104,
+        "errors": 0,
+        "p50_ms": 22.7,
+        "p95_ms": 50.4,
+        "p99_ms": 68.1,
+        "max_ms": 76.7
+      },
+      "draft: create": {
+        "count": 104,
+        "errors": 0,
+        "p50_ms": 18.8,
+        "p95_ms": 45.5,
+        "p99_ms": 53.4,
+        "max_ms": 143.0
+      },
+      "intake: create case": {
+        "count": 104,
+        "errors": 0,
+        "p50_ms": 31.3,
+        "p95_ms": 123.7,
+        "p99_ms": 149.2,
+        "max_ms": 155.4
+      },
+      "read: analytics": {
+        "count": 104,
+        "errors": 0,
+        "p50_ms": 17.6,
+        "p95_ms": 38.0,
+        "p99_ms": 51.2,
+        "max_ms": 57.7
+      },
+      "read: case list": {
+        "count": 104,
+        "errors": 0,
+        "p50_ms": 13.3,
+        "p95_ms": 24.9,
+        "p99_ms": 40.8,
+        "max_ms": 49.0
+      },
+      "read: timeline": {
+        "count": 104,
+        "errors": 0,
+        "p50_ms": 10.6,
+        "p95_ms": 17.9,
+        "p99_ms": 41.4,
+        "max_ms": 44.1
+      }
+    },
+    "sli": {
+      "approval to case moved (s)": {
+        "count": 104,
+        "p50_s": 5.036,
+        "p95_s": 5.174,
+        "max_s": 5.224
+      }
+    }
+  },
+  "database_rows_after_run": {
+    "case_record": 104,
+    "outbox_event": 104,
+    "audit_event": 1144,
+    "case_event": 1352,
+    "dead_letter": 0,
+    "pending": 0
+  },
+  "restore_drill": {
+    "passed": true,
+    "summary": "== PASSED: archive 359769 bytes, restore 0s, 3425 rows verified"
+  }
+}

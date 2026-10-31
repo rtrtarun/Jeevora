@@ -4,6 +4,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from jeevora.application.commands import AssignCommand, CreateCaseCommand
+from jeevora.application.outbox_dispatcher import OutboxDispatcher
 from jeevora.domain.actor import Actor
 from jeevora.domain.enums import CaseStatus, Role, TaskStatus, TaskType
 from jeevora.domain.tenancy import DEFAULT_ORG_ID
@@ -42,6 +43,7 @@ def test_overdue_acknowledgement_is_escalated_to_the_exception_queue(rt: Runtime
         draft = svc.drafts.create_draft(case_id, COORD)
         svc.session.flush()
         svc.drafts.approve(draft.id, None, COORD)
+    OutboxDispatcher(rt).drain(DEFAULT_ORG_ID, case_id)
     with scope_session(rt.session_factory(), DEFAULT_ORG_ID) as s:
         assert s.get(CaseRecord, case_id).status == CaseStatus.ACKNOWLEDGEMENT_PENDING  # type: ignore[union-attr]
     rt.clock.reset()

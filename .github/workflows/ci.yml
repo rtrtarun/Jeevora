@@ -54,6 +54,54 @@ jobs:
       - run: uv sync --frozen
       - run: uv run pytest -q
 
+  # Plan P2.10: the previous release must still work on the schema this change migrates to (what a rollback runs), and
+  # this change must still work on what the previous release wrote. Also see tests/unit/test_migration_rules.py.
+  rollback-check:
+    name: rollback (previous release on the new schema)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: pgtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the previous release is read from git history
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.17"
+      - name: Choose the previous release (newest v* tag, else the base of this change, else the parent commit)
+        id: previous
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          ref="$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
+          if [ -z "$ref" ] && [ -n "$BASE_SHA" ] && ! echo "$BASE_SHA" | grep -qE '^0+$' && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            ref="$BASE_SHA"
+          fi
+          echo "ref=${ref:-HEAD~1}" >> "$GITHUB_OUTPUT"
+      - name: Run the previous release on the migrated database, then roll forward
+        run: python3 scripts/rollback_check.py --database-url postgresql://postgres:pgtest@127.0.0.1:5432/postgres --previous-ref "${{ steps.previous.outputs.ref }}"
+
+  # Plan P2.5: the alert rules are code. Lint them, run the unit tests that simulate each failure, and validate the
+  # collector configuration.
+  alerts:
+    name: alerts (promtool rule tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint the rules
+        run: docker run --rm --entrypoint promtool -v "$PWD/infra/monitoring:/rules:ro" -w /rules prom/prometheus:v2.55.1 check rules alerts.yml
+      - name: Unit-test the alerts (each failure fires its alert, healthy series stay quiet)
+        run: docker run --rm --entrypoint promtool -v "$PWD/infra/monitoring:/rules:ro" -w /rules prom/prometheus:v2.55.1 test rules alerts.test.yml
+      - name: Validate the collector configuration
+        run: docker run --rm -v "$PWD/infra/monitoring/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro" otel/opentelemetry-collector-contrib:0.116.1 validate --config=/etc/otelcol-contrib/config.yaml
+
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -99,6 +147,15 @@ jobs:
         run: uvx pip-audit==2.10.1 -r requirements-audit.txt --strict --disable-pip --no-deps
       - name: bandit SAST (medium and high severity fail the job)
         run: uvx bandit==1.9.4 --ini backend/.bandit -r backend/src -ll
+      # Covers the TypeScript frontend too. The three excluded rules flag DDL built from constants or validated,
+      # quoted identifiers (infrastructure/rls.py, roles.py, migrations), which cannot be parameterised.
+      - name: semgrep SAST (Python and TypeScript; any finding fails the job)
+        run: |
+          uvx semgrep==1.* scan --config p/default --config p/typescript --config p/python --metrics=off --error --quiet \
+            --exclude-rule python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text \
+            --exclude-rule python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query \
+            --exclude-rule python.lang.security.audit.formatted-sql-query.formatted-sql-query \
+            backend/src frontend/src
       - name: CycloneDX SBOM (runtime dependencies)
         run: |
           mkdir sbom

@@ -6,11 +6,13 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from jeevora.infrastructure.migrate import upgrade_schema
 from jeevora.main import create_app
 from jeevora.runtime import build_runtime
 from tests.conftest import PASSWORD, make_settings
+from tests.support import pg
 
 ISSUER = "https://idp.example"
 AUDIENCE = "jeevora-api"
@@ -59,6 +61,32 @@ def test_readiness_reports_schema_state(client: TestClient, tmp_path: Any) -> No
     with TestClient(create_app(runtime=unmigrated)) as blank:
         assert blank.get("/ready").status_code == 503
         assert blank.get("/health").status_code == 200
+
+
+def test_readiness_survives_a_rollback_but_not_a_missing_migration(client: TestClient, rt: Any) -> None:
+    """After a rollback the database is ahead of the build: that is ready. A database that is behind is not."""
+
+    # The application role may not touch the migration table (PostgreSQL), so change it as the schema owner.
+    owner = pg.admin_engine(str(rt.engine.url.database)) if pg.enabled() else rt.engine
+
+    def stamp(revision: str) -> None:
+        with owner.begin() as conn:
+            conn.execute(text("UPDATE alembic_version SET version_num = :v"), {"v": revision})
+
+    with owner.connect() as conn:
+        head = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+    try:
+        stamp("9999")  # a revision from a newer release, unknown to this build
+        newer = client.get("/ready")
+        assert newer.status_code == 200 and newer.json()["schema"] == "newer than this build"
+        rt.settings.allow_newer_schema = False
+        assert client.get("/ready").status_code == 503
+        rt.settings.allow_newer_schema = True
+        stamp("0001")  # a known but older revision: the migration has not been applied
+        assert client.get("/ready").status_code == 503
+    finally:
+        rt.settings.allow_newer_schema = True
+        stamp(head)
 
 
 @pytest.fixture(scope="module")

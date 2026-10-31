@@ -37,6 +37,8 @@ class Permission(StrEnum):
     RUN_GAP_DETECTION = "RUN_GAP_DETECTION"
     VERIFY_AUDIT = "VERIFY_AUDIT"
     MANAGE_CONSENT = "MANAGE_CONSENT"
+    MANAGE_INTEGRATIONS = "MANAGE_INTEGRATIONS"  # integration-failure queue (replay, discard) and worker status
+    MANAGE_FEATURES = "MANAGE_FEATURES"  # feature flags, shadow mode and the shadow report
 
 
 P = Permission
@@ -71,6 +73,8 @@ MATRIX: dict[Permission, frozenset[Role]] = {
     P.RUN_GAP_DETECTION: frozenset({ADMIN}),
     P.VERIFY_AUDIT: frozenset({AUDIT, ADMIN}),
     P.MANAGE_CONSENT: frozenset({COORD, ADMIN, INTEG}),
+    P.MANAGE_INTEGRATIONS: frozenset({ADMIN}),
+    P.MANAGE_FEATURES: frozenset({ADMIN}),
 }
 
 # Capabilities that are never granted to a role by omission: every permission must be listed in the matrix.

@@ -10,12 +10,14 @@ from jeevora.application.appointments import AppointmentService
 from jeevora.application.audit import AuditService
 from jeevora.application.commands import CreateReferralCommand, ReferralEventCommand
 from jeevora.application.evidence import EvidenceService
+from jeevora.application.features import FeatureFlags
 from jeevora.application.guards import require_open, require_version
 from jeevora.domain.actor import Actor
 from jeevora.domain.enums import (
     AcceptanceStatus,
     AppointmentStatus,
     EvidenceType,
+    FeatureFlag,
     OutcomeStatus,
     Pathway,
     ReferralEventType,
@@ -112,6 +114,8 @@ class ReferralService:
 
     def apply_event(self, referral_id: uuid.UUID, cmd: ReferralEventCommand, actor: Actor) -> EventResult:
         actor.authorize(Permission.REPORT_REFERRAL_EVENT)
+        if actor.is_integration:
+            FeatureFlags(self.session, self.rt).require(FeatureFlag.INTEGRATION_REFERRAL_FEED, "The referral feed")
         r = self.session.get(Referral, referral_id)
         if r is None:
             raise ApiError.not_found("Referral")

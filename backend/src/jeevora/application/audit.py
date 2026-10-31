@@ -19,6 +19,7 @@ from jeevora.infrastructure.audit_chain import (
 from jeevora.infrastructure.models import AuditEvent, AuditVerification, Organization
 from jeevora.infrastructure.tenancy import scope_session
 from jeevora.observability.correlation import current_correlation_id
+from jeevora.observability.metrics import instruments
 from jeevora.runtime import Runtime
 
 log = logging.getLogger(__name__)
@@ -140,4 +141,7 @@ def verify_all_organisations(rt: Runtime) -> list[ChainVerification]:
         with scope_session(rt.session_factory(), org_id) as s:
             results.append(AuditService(s, rt).verify_chain())
             s.commit()
+    for r in results:
+        instruments().audit_verifications.add(1, {"result": "ok" if r.ok else "broken"})
+    instruments().audit_chain_ok.set(1 if all(r.ok for r in results) else 0)
     return results

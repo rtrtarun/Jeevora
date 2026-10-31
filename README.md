@@ -128,7 +128,9 @@ rollback and migration policy are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md
 Security and operations commands: `just test-pg` (the test suite on PostgreSQL as the restricted role, so row-level
 security applies to every test), `just security` (dependency, SAST, secret, image scans and SBOMs), `just audit-verify`
 (recompute the audit hash chain), `just db-backup` and `just db-restore-drill` (`infra/postgres/`),
-`just verify-oidc` (identity check against a real tenant).
+`just verify-oidc` (identity check against a real tenant), `just rollback-check` (the previous release on the new schema) and
+`just load-baseline` (care-loop load test plus restore drill; results in `docs/perf/`), `just alerts-test` and `just alerts-drill`
+(alert rules, their unit tests and a live drill; `infra/monitoring/` has the collector config and the runbook).
 
 Known blockers before real production use (details in section 14 of the architecture doc): the Auth0 tenant is written as
 code (`infra/auth0/`) but not applied, so there has been no real sign-in yet; Key Vault and the WAF policy have not been

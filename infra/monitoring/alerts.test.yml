@@ -1,0 +1,275 @@
+# Alert drills as unit tests (plan item P2.5): promtool simulates the metric series of each failure, evaluates the rules
+# and asserts the alert fires, and that healthy series stay quiet. Run with `just alerts-test`.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  # ---------------------------------------------------------------- worker
+  - interval: 1m
+    name: a worker that stops looping is detected within about 7 minutes
+    input_series:
+      - series: 'jeevora_worker_ticks_total{service_name="jeevora-worker", instance="w1"}'
+        values: '0+12x10 120x30' # 12 loops a minute for 10 minutes, then nothing
+    alert_rule_test:
+      - {eval_time: 9m, alertname: JeevoraWorkerStalled, exp_alerts: []}
+      - eval_time: 25m
+        alertname: JeevoraWorkerStalled
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "No worker has completed a loop for 5 minutes"
+              description: "Deadlines, escalations and notification sends are not being processed. GET /api/v1/operations/status shows the last heartbeats."
+              runbook: "infra/monitoring/README.md#jeevoraworkerstalled"
+
+  - interval: 1m
+    name: a worker that never reported (absent series) is also a stall
+    input_series: []
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: JeevoraWorkerStalled
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "No worker has completed a loop for 5 minutes"
+              description: "Deadlines, escalations and notification sends are not being processed. GET /api/v1/operations/status shows the last heartbeats."
+              runbook: "infra/monitoring/README.md#jeevoraworkerstalled"
+
+  - interval: 1m
+    name: a healthy worker raises nothing
+    input_series:
+      - series: 'jeevora_worker_ticks_total{service_name="jeevora-worker", instance="w1"}'
+        values: '0+12x60'
+      - series: 'jeevora_outbox_oldest_pending_age_seconds{instance="w1"}'
+        values: '0x60'
+      - series: 'jeevora_outbox_events{status="DEAD_LETTER", instance="w1"}'
+        values: '0x60'
+      - series: 'jeevora_audit_chain_ok{instance="w1"}'
+        values: '1x60'
+      - series: 'jeevora_audit_verifications_total{result="ok", instance="w1"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - {eval_time: 59m, alertname: JeevoraWorkerStalled, exp_alerts: []}
+      - {eval_time: 59m, alertname: JeevoraOutboxLagging, exp_alerts: []}
+      - {eval_time: 59m, alertname: JeevoraDeadLetters, exp_alerts: []}
+      - {eval_time: 59m, alertname: JeevoraAuditChainBroken, exp_alerts: []}
+      - {eval_time: 59m, alertname: JeevoraAuditVerificationMissing, exp_alerts: []}
+
+  - interval: 1m
+    name: sends that stay queued for over a minute raise the lag alert
+    input_series:
+      - series: 'jeevora_outbox_oldest_pending_age_seconds{instance="w1"}'
+        values: '0 0 0 90x20'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: JeevoraOutboxLagging, exp_alerts: []} # waiting is not yet "for 5 minutes"
+      - eval_time: 12m
+        alertname: JeevoraOutboxLagging
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "The oldest queued send has waited 1m 30s"
+              description: "Approved notifications are queued but not being sent (the send objective is 30 seconds)."
+              runbook: "infra/monitoring/README.md#jeevoraoutboxlagging"
+
+  - interval: 1m
+    name: a dead-lettered integration event is flagged once it persists
+    input_series:
+      - series: 'jeevora_outbox_events{status="DEAD_LETTER", instance="w1"}'
+        values: '0 0 0 2x20'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: JeevoraDeadLetters, exp_alerts: []}
+      - eval_time: 10m
+        alertname: JeevoraDeadLetters
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "2 integration failure(s) are waiting for replay or discard"
+              description: "A send used all its retries. Open the integration-failure queue (GET /api/v1/operations/integration-failures) and replay or discard each."
+              runbook: "infra/monitoring/README.md#jeevoradeadletters"
+
+  - interval: 1m
+    name: a growing overdue queue is flagged, a shrinking one is not
+    input_series:
+      - series: 'jeevora_cases_overdue{state="ACKNOWLEDGEMENT_PENDING", instance="w1"}'
+        values: '0+1x150'
+      - series: 'jeevora_cases_overdue{state="REFERRAL_STALLED", instance="w1"}'
+        values: '0x150'
+    alert_rule_test:
+      - {eval_time: 40m, alertname: JeevoraOverdueQueueGrowing, exp_alerts: []} # below the threshold / too early
+      - eval_time: 120m
+        alertname: JeevoraOverdueQueueGrowing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "120 open cases are overdue and the number is rising"
+              description: "More cases pass their due time than the team clears. Check ownership, escalations and the worker."
+              runbook: "infra/monitoring/README.md#jeevoraoverduequeuegrowing"
+
+  - interval: 1m
+    name: a large overdue queue that is being cleared does not alert
+    input_series:
+      - series: 'jeevora_cases_overdue{state="ACKNOWLEDGEMENT_PENDING", instance="w1"}'
+        values: '150-1x149'
+    alert_rule_test:
+      - {eval_time: 120m, alertname: JeevoraOverdueQueueGrowing, exp_alerts: []}
+
+  # ---------------------------------------------------------------- integrity
+  - interval: 1m
+    name: a broken audit chain pages immediately
+    input_series:
+      - series: 'jeevora_audit_chain_ok{instance="w1"}'
+        values: '1 1 1 0 0 0'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: JeevoraAuditChainBroken, exp_alerts: []}
+      - eval_time: 4m
+        alertname: JeevoraAuditChainBroken
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "The audit hash chain failed verification"
+              description: "Audit rows were altered, removed or re-ordered, or the key changed. Treat as a security incident."
+              runbook: "infra/monitoring/README.md#jeevoraauditchainbroken"
+
+  - interval: 5m
+    name: no audit verification for hours is flagged
+    input_series:
+      - series: 'jeevora_audit_verifications_total{result="ok", instance="w1"}'
+        values: '0+1x12 12x60' # hourly runs for an hour, then none
+    alert_rule_test:
+      - {eval_time: 60m, alertname: JeevoraAuditVerificationMissing, exp_alerts: []}
+      - eval_time: 5h
+        alertname: JeevoraAuditVerificationMissing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "The audit chain has not been verified for 3 hours"
+              description: "The worker verifies hourly. Without it a break would go unnoticed."
+              runbook: "infra/monitoring/README.md#jeevoraauditverificationmissing"
+
+  # ---------------------------------------------------------------- security
+  - interval: 1m
+    name: sustained refusals alert, a trickle does not
+    input_series:
+      - series: 'jeevora_access_denied_total{status="403", instance="a1"}'
+        values: '0+40x30' # 40 a minute
+      - series: 'jeevora_access_denied_total{status="401", instance="a2"}'
+        values: '0+3x30'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: JeevoraRepeatedDenials, exp_alerts: []}
+      - eval_time: 20m
+        alertname: JeevoraRepeatedDenials
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "43 refused requests per minute (401 and 403)"
+              description: "Sustained authentication or authorisation failures: a broken client, an expired credential or someone probing. Denials are audited per request (ACCESS_DENIED)."
+              runbook: "infra/monitoring/README.md#jeevorarepeateddenials"
+
+  - interval: 1m
+    name: a few refusals a minute are normal
+    input_series:
+      - series: 'jeevora_access_denied_total{status="403", instance="a1"}'
+        values: '0+5x30'
+    alert_rule_test:
+      - {eval_time: 25m, alertname: JeevoraRepeatedDenials, exp_alerts: []}
+
+  # ---------------------------------------------------------------- AI
+  - interval: 1m
+    name: a failing model provider is flagged
+    input_series:
+      - series: 'jeevora_ai_requests_total{outcome="ok", kind="draft", instance="a1"}'
+        values: '0+4x40'
+      - series: 'jeevora_ai_requests_total{outcome="provider_error", kind="draft", instance="a1"}'
+        values: '0+4x40'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: JeevoraAiDegraded, exp_alerts: []}
+      - eval_time: 30m
+        alertname: JeevoraAiDegraded
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "50% of AI requests fell back to the template"
+              description: "The model provider is failing or its output is being rejected. Drafts still work (template); consider the AI_ASSISTANCE flag."
+              runbook: "infra/monitoring/README.md#jeevoraaidegraded"
+
+  - interval: 1m
+    name: occasional AI failures, or a deliberate switch-off, do not alert
+    input_series:
+      - series: 'jeevora_ai_requests_total{outcome="ok", kind="draft", instance="a1"}'
+        values: '0+10x40'
+      - series: 'jeevora_ai_requests_total{outcome="provider_error", kind="draft", instance="a1"}'
+        values: '0+1x40'
+      - series: 'jeevora_ai_requests_total{outcome="disabled", kind="draft", instance="a1"}'
+        values: '0+50x40'
+    alert_rule_test:
+      - {eval_time: 35m, alertname: JeevoraAiDegraded, exp_alerts: []}
+
+  # ---------------------------------------------------------------- SLO burn
+  - interval: 1m
+    name: a burst of 5xx burns the error budget fast
+    input_series:
+      - series: 'http_server_duration_milliseconds_count{http_status_code="200", instance="a1"}'
+        values: '0+90x120'
+      - series: 'http_server_duration_milliseconds_count{http_status_code="500", instance="a1"}'
+        values: '0+10x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: JeevoraErrorBudgetFastBurn
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "API is failing 10% of requests (error budget burning fast)"
+              description: "More than 7.2% of requests were 5xx over the last hour and the last 5 minutes. The 99.5% availability objective is at risk within days."
+              runbook: "infra/monitoring/README.md#jeevoraerrorbudgetfastburn"
+
+  - interval: 1m
+    name: a steady 4 percent of 5xx is a slow burn, not a fast one
+    input_series:
+      - series: 'http_server_duration_milliseconds_count{http_status_code="200", instance="a1"}'
+        values: '0+96x500'
+      - series: 'http_server_duration_milliseconds_count{http_status_code="503", instance="a1"}'
+        values: '0+4x500'
+    alert_rule_test:
+      - {eval_time: 450m, alertname: JeevoraErrorBudgetFastBurn, exp_alerts: []}
+      - eval_time: 450m
+        alertname: JeevoraErrorBudgetSlowBurn
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "API 5xx rate is 4% over 6 hours (error budget burning)"
+              description: "Steady 5xx errors above 3% over six hours and half an hour."
+              runbook: "infra/monitoring/README.md#jeevoraerrorbudgetslowburn"
+
+  - interval: 1m
+    name: a healthy API burns nothing
+    input_series:
+      - series: 'http_server_duration_milliseconds_count{http_status_code="200", instance="a1"}'
+        values: '0+100x500'
+      - series: 'http_server_duration_milliseconds_count{http_status_code="500", instance="a1"}'
+        values: '0+0.2x500' # 0.2%: inside the 0.5% budget
+    alert_rule_test:
+      - {eval_time: 450m, alertname: JeevoraErrorBudgetFastBurn, exp_alerts: []}
+      - {eval_time: 450m, alertname: JeevoraErrorBudgetSlowBurn, exp_alerts: []}
+
+  - interval: 1m
+    name: slow writes breach the latency objective
+    input_series:
+      - series: 'http_server_duration_milliseconds_bucket{http_method="POST", le="500", instance="a1"}'
+        values: '0+10x40'
+      - series: 'http_server_duration_milliseconds_bucket{http_method="POST", le="1000", instance="a1"}'
+        values: '0+20x40'
+      - series: 'http_server_duration_milliseconds_bucket{http_method="POST", le="2500", instance="a1"}'
+        values: '0+100x40'
+      - series: 'http_server_duration_milliseconds_bucket{http_method="POST", le="+Inf", instance="a1"}'
+        values: '0+100x40'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: JeevoraWriteLatencyHigh, exp_alerts: []}
+      - eval_time: 35m
+        alertname: JeevoraWriteLatencyHigh
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "p95 latency of write requests is 2.406k ms (objective: 1000 ms)"
+              description: "Writes have been slower than the objective for 15 minutes."
+              runbook: "infra/monitoring/README.md#jeevorawritelatencyhigh"

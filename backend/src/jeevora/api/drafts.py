@@ -5,6 +5,7 @@ from fastapi import APIRouter, Body, Query
 
 from jeevora.api.deps import Approver, Drafter, Svc
 from jeevora.application.commands import DraftApproveCommand, DraftEditCommand, DraftRejectCommand
+from jeevora.application.outbox_dispatcher import dispatch_inline
 from jeevora.application.pagination import DEFAULT_PAGE_SIZE
 from jeevora.application.queries import communication_view
 from jeevora.application.views import CommunicationView, PageResponse
@@ -37,4 +38,7 @@ def reject(draft_id: uuid.UUID, cmd: DraftRejectCommand, svc: Svc, actor: Approv
 def approve(
     draft_id: uuid.UUID, svc: Svc, actor: Approver, cmd: DraftApproveCommand | None = Body(default=None)
 ) -> CommunicationView:
-    return communication_view(svc.drafts.approve(draft_id, cmd.simulated_delivery if cmd else None, actor))
+    m = svc.drafts.approve(draft_id, cmd.simulated_delivery if cmd else None, actor)
+    dispatch_inline(svc)  # commits the approval and its outbox event, then sends so the reply shows the outcome
+    svc.session.refresh(m)
+    return communication_view(m)

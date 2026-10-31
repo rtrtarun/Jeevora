@@ -24,7 +24,7 @@ from jeevora.application.views import (
     TaskView,
 )
 from jeevora.domain.actor import Actor
-from jeevora.domain.enums import CASE_OPEN, CaseStatus, TaskStatus, TaskType
+from jeevora.domain.enums import CASE_OPEN, CaseStatus, DeliveryStatus, TaskStatus, TaskType
 from jeevora.domain.errors import ApiError
 from jeevora.infrastructure.models import (
     Appointment,
@@ -285,7 +285,7 @@ def communication_view(m: Communication) -> CommunicationView:
         approval_status=m.approval_status,
         approved_by=m.approved_by,
         sent_at=m.sent_at,
-        delivery_status=m.delivery_status,
+        delivery_status=DeliveryStatus.QUEUED if m.queued_at is not None else m.delivery_status,
         acknowledgement_status=m.acknowledgement_status,
         draft_text=m.draft_text,
         ai_generated=m.ai_generated,

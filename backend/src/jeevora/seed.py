@@ -18,6 +18,7 @@ from jeevora.application.commands import (
     OverrideRequestCommand,
     ReferralEventCommand,
 )
+from jeevora.application.outbox_dispatcher import OutboxDispatcher
 from jeevora.application.services import Services
 from jeevora.domain.actor import Actor
 from jeevora.domain.enums import (
@@ -331,6 +332,7 @@ class SyntheticDataSeeder:
             draft = svc.drafts.create_draft(case_id, _COORD)
             svc.session.flush()
             svc.drafts.approve(draft.id, None if delivered else "FAILED", _COORD)
+        OutboxDispatcher(self.rt).drain(DEFAULT_ORG_ID, case_id)  # the send is queued; deliver it now
 
     def _acknowledge(self, case_id: uuid.UUID, days_ago: float) -> None:
         self._step(case_id, days_ago, ActionType.RECORD_ACKNOWLEDGEMENT, f"ack:call-log-{str(case_id)[:8]}", _COORD)

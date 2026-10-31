@@ -12,9 +12,12 @@ from jeevora.application.closure import ClosureService, ClosureValidator
 from jeevora.application.consent import ConsentService
 from jeevora.application.drafts import DraftService
 from jeevora.application.evidence import EvidenceService
+from jeevora.application.features import FeatureFlags
+from jeevora.application.outbox import OperationsService, OutboxService
 from jeevora.application.ownership import OwnershipService
 from jeevora.application.queries import CaseQueryService
 from jeevora.application.referrals import ReferralService
+from jeevora.application.shadow import ShadowService
 from jeevora.application.workflows import WorkflowCatalogue
 from jeevora.runtime import Runtime
 from jeevora.security.users import UserDirectory
@@ -73,8 +76,26 @@ class Services:
         return AiOrchestrator(self.session, self.rt, self.evidence, self.audit, self.consent)
 
     @cached_property
+    def outbox(self) -> OutboxService:
+        return OutboxService(self.session, self.rt, self.audit)
+
+    @cached_property
+    def flags(self) -> FeatureFlags:
+        return FeatureFlags(self.session, self.rt)
+
+    @cached_property
+    def shadow(self) -> ShadowService:
+        return ShadowService(self.session, self.rt)
+
+    @cached_property
+    def operations(self) -> OperationsService:
+        return OperationsService(self.session, self.rt, self.outbox)
+
+    @cached_property
     def drafts(self) -> DraftService:
-        return DraftService(self.session, self.rt, self.ai, self.workflow, self.evidence, self.audit, self.consent)
+        return DraftService(
+            self.session, self.rt, self.ai, self.workflow, self.evidence, self.audit, self.consent, self.outbox
+        )
 
     @cached_property
     def appointments(self) -> AppointmentService:

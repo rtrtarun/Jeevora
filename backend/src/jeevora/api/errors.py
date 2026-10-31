@@ -14,6 +14,7 @@ from jeevora.application.audit import write_standalone
 from jeevora.domain.errors import ApiError
 from jeevora.domain.tenancy import DEFAULT_ORG_ID
 from jeevora.observability.correlation import error_payload
+from jeevora.observability.metrics import instruments
 from jeevora.runtime import Runtime
 
 log = logging.getLogger(__name__)
@@ -34,6 +35,8 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(ApiError)
     async def api_error(request: Request, exc: ApiError) -> JSONResponse:
+        if exc.status in (401, 403):
+            instruments().access_denied.add(1, {"status": str(exc.status)})
         if exc.status == 403:
             await run_in_threadpool(_audit_denial, request)
         elif exc.status == 401:

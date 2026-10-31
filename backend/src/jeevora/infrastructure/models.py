@@ -28,8 +28,12 @@ from jeevora.domain.enums import (
     ConsentStatus,
     DeliveryStatus,
     EvidenceType,
+    FeatureFlag,
+    OutboxKind,
+    OutboxStatus,
     OutcomeStatus,
     Pathway,
+    ShadowKind,
     TaskStatus,
     TaskType,
 )
@@ -330,6 +334,9 @@ class Communication(OrgScoped, Base):
     approval_status: Mapped[ApprovalStatus] = mapped_column(_enum(ApprovalStatus, 20), default=ApprovalStatus.DRAFT)
     approved_by: Mapped[str | None] = mapped_column(String(100))
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Set while the approved send waits in the outbox. Kept apart from `delivery_status` so the stored values stay
+    # readable by the previous release (expand and contract).
+    queued_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     delivery_status: Mapped[DeliveryStatus] = mapped_column(_enum(DeliveryStatus, 20), default=DeliveryStatus.NOT_SENT)
     acknowledgement_status: Mapped[str] = mapped_column(String(20), default="NONE")
     draft_text: Mapped[str] = mapped_column(String(2000))
@@ -486,3 +493,83 @@ class Consent(OrgScoped, Base):
     source: Mapped[str] = mapped_column(String(100))
     recorded_by: Mapped[str] = mapped_column(String(100))
     recorded_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class OutboxEvent(OrgScoped, Base):
+    """A side effect to perform, written in the same transaction as the state change that caused it (plan P2.1).
+
+    The dispatcher claims due rows, performs the effect and records the result. A claim expires (`locked_until`), so a
+    crashed worker's rows are picked up again; `dedupe_key` makes enqueueing idempotent and doubles as the idempotency
+    key sent to the external system, so a retry after a crash cannot deliver twice.
+    """
+
+    __tablename__ = "outbox_event"
+    __table_args__ = (
+        UniqueConstraint("org_id", "dedupe_key", name="uq_outbox_dedupe"),
+        Index("ix_outbox_due", "status", "available_at"),
+        Index("ix_outbox_case", "case_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    case_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("case_record.id"))
+    kind: Mapped[OutboxKind] = mapped_column(_enum(OutboxKind, 30))
+    aggregate_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)  # the row the effect is about, e.g. the communication
+    dedupe_key: Mapped[str] = mapped_column(String(120))
+    payload: Mapped[dict[str, Any] | None] = mapped_column(_json())
+    status: Mapped[OutboxStatus] = mapped_column(_enum(OutboxStatus, 20), default=OutboxStatus.PENDING)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=5)
+    available_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    locked_by: Mapped[str | None] = mapped_column(String(100))
+    locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    correlation_id: Mapped[str | None] = mapped_column(String(64))
+    traceparent: Mapped[str | None] = mapped_column(String(64))  # W3C trace context of the request that queued it
+    created_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    processed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class FeatureFlagSetting(OrgScoped, Base):
+    """An organisation's override of a feature flag. No row means the flag has its default value."""
+
+    __tablename__ = "feature_flag"
+    __table_args__ = (UniqueConstraint("org_id", "flag", name="uq_feature_flag"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    flag: Mapped[FeatureFlag] = mapped_column(_enum(FeatureFlag, 40))
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str] = mapped_column(String(500))
+    updated_by: Mapped[str] = mapped_column(String(100))
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class ShadowAction(OrgScoped, Base):
+    """Something Jeevora would have done in shadow mode and did not (plan P2.7). Insert-only by convention."""
+
+    __tablename__ = "shadow_action"
+    __table_args__ = (
+        UniqueConstraint("org_id", "dedupe_key", name="uq_shadow_dedupe"),
+        Index("ix_shadow_case", "case_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    case_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("case_record.id"))
+    kind: Mapped[ShadowKind] = mapped_column(_enum(ShadowKind, 30))
+    description: Mapped[str] = mapped_column(String(500))
+    details: Mapped[dict[str, Any] | None] = mapped_column(_json())
+    dedupe_key: Mapped[str] = mapped_column(String(160))  # one row per case, rule and state, however often it is seen
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class WorkerHeartbeat(Base):
+    """One row per worker process, refreshed every loop. Not tenant data: a worker serves every organisation."""
+
+    __tablename__ = "worker_heartbeat"
+
+    worker_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    last_beat_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    loops: Mapped[int] = mapped_column(Integer, default=0)
+    last_summary: Mapped[dict[str, Any] | None] = mapped_column(_json())

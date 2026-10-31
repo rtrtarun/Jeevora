@@ -91,8 +91,39 @@ class ApprovalStatus(NameEnum):
 
 class DeliveryStatus(NameEnum):
     NOT_SENT = auto()
+    QUEUED = auto()  # API only, never stored: derived from `communication.queued_at` (see ARCHITECTURE.md 12.3)
     DELIVERED = auto()
     FAILED = auto()
+
+
+class OutboxStatus(NameEnum):
+    PENDING = auto()
+    PROCESSING = auto()  # claimed by a dispatcher; the claim expires so a crashed worker cannot hold it forever
+    DONE = auto()
+    DEAD_LETTER = auto()  # retries exhausted: shown as an integration failure until replayed or discarded
+    DISCARDED = auto()  # no longer applicable (the case moved on) or dropped by an administrator
+
+
+class OutboxKind(NameEnum):
+    NOTIFICATION_SEND = auto()
+
+
+class FeatureFlag(NameEnum):
+    """Switches an administrator can flip per organisation without a deploy (plan P2.6)."""
+
+    AI_ASSISTANCE = auto()  # off: summaries and drafts come from the deterministic template
+    OUTBOUND_SENDS = auto()  # off: approved notifications wait in the outbox, nothing is sent
+    INTEGRATION_RESULT_FEED = auto()  # off: the result-feed identity cannot create cases
+    INTEGRATION_REFERRAL_FEED = auto()  # off: the referral and scheduling identity cannot report events
+    SHADOW_MODE = auto()  # on: observe only; actions that would change things are recorded, not done (P2.7)
+
+
+class ShadowKind(NameEnum):
+    SEND_NOTIFICATION = auto()
+    ASSIGN_OWNER = auto()
+    STATE_CHANGE = auto()
+    EXCEPTION = auto()
+    ESCALATION = auto()
 
 
 class TaskType(NameEnum):

@@ -177,6 +177,14 @@ audit-node:
 sast:
     uvx bandit==1.9.4 --ini backend/.bandit -r backend/src -ll
 
+# Semgrep over backend and frontend source; the excluded rules flag DDL built from constants (see ci.yml)
+semgrep:
+    uvx semgrep==1.* scan --config p/default --config p/typescript --config p/python --metrics=off --error --quiet \
+      --exclude-rule python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text \
+      --exclude-rule python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query \
+      --exclude-rule python.lang.security.audit.formatted-sql-query.formatted-sql-query \
+      backend/src frontend/src
+
 # Secrets in the repository: full git history when this is a git checkout, otherwise the working tree (gitleaks)
 secrets-scan:
     #!/usr/bin/env bash
@@ -218,7 +226,7 @@ security:
     #!/usr/bin/env bash
     set -uo pipefail
     status=0
-    for recipe in audit-python audit-node sast secrets-scan trivy trivy-images sbom; do
+    for recipe in audit-python audit-node sast semgrep secrets-scan trivy trivy-images sbom; do
       echo "=== just $recipe"
       just "$recipe" || { echo "!!! $recipe failed"; status=1; }
     done
@@ -236,6 +244,60 @@ test-pg:
     trap 'docker stop "$name" > /dev/null' EXIT
     until docker exec "$name" pg_isready -U postgres > /dev/null 2>&1; do sleep 1; done
     cd backend && JEEVORA_TEST_POSTGRES_URL="postgresql+psycopg://postgres:pgtest@127.0.0.1:$port/postgres" uv run pytest -q
+
+# Rollback check (plan P2.10): the previous release (newest v* tag, else HEAD~1, or REF=<git ref>) runs on the schema this
+# code migrates to, and this code runs again on what it wrote. Uses a throwaway PostgreSQL container on :${PG_TEST_PORT:-55434}.
+rollback-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    port="${PG_TEST_PORT:-55434}"
+    name="jeevora-rbcheck-$$"
+    docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=pgtest -p "127.0.0.1:$port:5432" postgres:16-alpine > /dev/null
+    trap 'docker stop "$name" > /dev/null' EXIT
+    until docker exec "$name" pg_isready -U postgres > /dev/null 2>&1; do sleep 1; done
+    python3 scripts/rollback_check.py --database-url "postgresql://postgres:pgtest@127.0.0.1:$port/postgres" ${REF:+--previous-ref "$REF"}
+
+# Load baseline and restore drill (plan P2.9): USERS, DURATION (s), API_WORKERS, MODE=inline|worker-only, OUT=<json path>. Starts a throwaway
+# PostgreSQL container, runs the care loop under load, runs the restore drill on the loaded data and writes docs/perf/.
+load-baseline:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    port="${PG_TEST_PORT:-55455}"
+    name="jeevora-load-$$"
+    mode="${MODE:-inline}"
+    docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=pgtest -p "127.0.0.1:$port:5432" postgres:16-alpine > /dev/null
+    trap 'docker stop "$name" > /dev/null' EXIT
+    until docker exec "$name" pg_isready -U postgres > /dev/null 2>&1; do sleep 1; done
+    extra=()
+    [ "$mode" = worker-only ] && extra=(--no-inline)
+    python3 scripts/load_baseline.py --database-url "postgresql://postgres:pgtest@127.0.0.1:$port/postgres" \
+      --users "${USERS:-8}" --duration "${DURATION:-60}" --api-workers "${API_WORKERS:-2}" ${extra[@]+"${extra[@]}"} \
+      --pg-exec "docker exec -i -u postgres $name" --out "${OUT:-docs/perf/baseline-$(date -u +%Y-%m-%d)-$mode.json}"
+
+# Local monitoring stack (plan P2.4, P2.5): OpenTelemetry Collector on :4318 and Prometheus on :9090 with the alert rules
+monitoring-up:
+    docker compose -f infra/monitoring/compose.yml up -d
+
+monitoring-down:
+    docker compose -f infra/monitoring/compose.yml down
+
+# Lint the alert rules and the collector config, and run the alert unit tests (promtool; needs Docker, no stack)
+alerts-test:
+    docker run --rm --entrypoint promtool -v "$PWD/infra/monitoring:/rules:ro" -w /rules prom/prometheus:v2.55.1 check rules alerts.yml
+    docker run --rm --entrypoint promtool -v "$PWD/infra/monitoring:/rules:ro" -w /rules prom/prometheus:v2.55.1 test rules alerts.test.yml
+    docker run --rm -v "$PWD/infra/monitoring/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro" otel/opentelemetry-collector-contrib:0.116.1 validate --config=/etc/otelcol-contrib/config.yaml
+
+# Live alert drill: freezes the worker, dead-letters an event and corrupts the audit chain on a throwaway stack and
+# checks the matching alerts fire and clear (uses throwaway containers; PG on :${PG_TEST_PORT:-55477})
+alerts-drill:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    port="${PG_TEST_PORT:-55477}"
+    name="jeevora-drillpg-$$"
+    docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=pgtest -p "127.0.0.1:$port:5432" postgres:16-alpine > /dev/null
+    trap 'docker stop "$name" > /dev/null' EXIT
+    until docker exec "$name" pg_isready -U postgres > /dev/null 2>&1; do sleep 1; done
+    python3 scripts/alert_drill.py --database-url "postgresql://postgres:pgtest@127.0.0.1:$port/postgres"
 
 # Logical backup of the database named by the libpq variables (PGHOST, PGUSER, PGPASSWORD, PGDATABASE); run as the schema owner
 db-backup:
