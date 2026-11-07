@@ -1,8 +1,9 @@
 import type {
-  AiSummary, Analytics, AppointmentView, AuditView, CareDecision, CaseDetail, CaseStatus, CaseView, ClosureCheck,
-  CloseResult, CommunicationView, ConsultationKind, DemoUser, EventView, Me, OverrideRequest, OwnershipEntry, Page,
-  Pathway, Queue, ReferralView, Team,
+  AiSummary, Analytics, AppointmentView, AuditView, CareDecision, CaseDetail, CaseFilters, CaseStatus, CaseView,
+  ClosureCheck, CloseResult, CommunicationView, ConsultationKind, DemoUser, EventView, Me, OperationsStatus,
+  OverrideRequest, OwnershipEntry, Page, Pathway, Queue, ReferralView, Team,
 } from './types';
+import { caseViewPageSchema, parseResponse } from './schemas';
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public body?: unknown) {
@@ -72,8 +73,14 @@ export const api = {
   analytics: () => request<Analytics>('GET', '/analytics/summary'),
   runGapDetection: () => request<Record<string, number>>('POST', '/admin/gap-detection/run'),
 
-  listCases: (queue: Queue, page = 0, size = 50) =>
-    request<Page<CaseView>>('GET', `/cases?queue=${queue}&page=${page}&size=${size}`),
+  listCases: (queue: Queue, page = 0, size = 50, filters: CaseFilters = {}) => {
+    const params = new URLSearchParams({ queue, page: String(page), size: String(size) });
+    for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v);
+    return request<Page<CaseView>>('GET', `/cases?${params.toString()}`).then(
+      (p) => parseResponse(caseViewPageSchema, p, 'case list') as unknown as Page<CaseView>,
+    );
+  },
+  operationsStatus: () => request<OperationsStatus>('GET', '/operations/status'),
   getCase: (id: string) => request<CaseDetail>('GET', `/cases/${id}`),
   timeline: (id: string) =>
     request<Page<EventView>>('GET', `/cases/${id}/timeline?size=${COLLECTION_SIZE}`).then((p) => p.items),

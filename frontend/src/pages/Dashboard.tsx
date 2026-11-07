@@ -1,18 +1,42 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { Analytics, CaseView, Me, Queue } from '../api/types';
+import type { Analytics, CaseFilters, CaseView, Me, OperationsStatus, Queue, Team } from '../api/types';
 import { ErrorNote, StatusBadge, label, messageOf, relative } from '../components/ui';
 
 const QUEUES: { key: Queue; title: string }[] = [
   { key: 'OPEN', title: 'All open' },
   { key: 'UNASSIGNED', title: 'Unassigned' },
   { key: 'OVERDUE', title: 'Overdue' },
+  { key: 'DUE_SOON', title: 'Due soon' },
   { key: 'EXCEPTION', title: 'Failed / rejected / stalled' },
+  { key: 'APPOINTMENT_MISSED', title: 'Appointment missed' },
+  { key: 'HUMAN_REVIEW', title: 'Human review' },
+  { key: 'BLOCKED_FROM_CLOSURE', title: 'Blocked from closure' },
+  { key: 'INTEGRATION_FAILURE', title: 'Integration failure' },
+  { key: 'OUTREACH', title: 'Needs outreach' },
+  { key: 'ESCALATED', title: 'Escalated' },
   { key: 'ALL', title: 'Everything' },
 ];
 
+interface SavedView { name: string; queue: Queue; filters: CaseFilters }
+const VIEWS_KEY = 'jeevora.savedViews';
+
+function loadViews(): SavedView[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(VIEWS_KEY) ?? '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export function Dashboard({ me }: { me: Me }) {
   const [queue, setQueue] = useState<Queue>('OPEN');
+  const [filters, setFilters] = useState<CaseFilters>({ sort: 'due' });
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [views, setViews] = useState<SavedView[]>(loadViews);
+  const [viewName, setViewName] = useState('');
+  const [ops, setOps] = useState<OperationsStatus | null>(null);
   const [cases, setCases] = useState<CaseView[]>([]);
   const [stats, setStats] = useState<Analytics | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -24,16 +48,45 @@ export function Dashboard({ me }: { me: Me }) {
 
   const load = useCallback(async () => {
     try {
-      const [page, summary] = await Promise.all([api.listCases(queue), api.analytics()]);
+      const [page, summary] = await Promise.all([api.listCases(queue, 0, 50, filters), api.analytics()]);
       setCases(page.items);
       setStats(summary);
       setError(null);
     } catch (e) {
       setError(messageOf(e));
     }
-  }, [queue]);
+  }, [queue, filters]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { api.teams().then(setTeams).catch(() => setTeams([])); }, []);
+  useEffect(() => {
+    if (isAdmin) api.operationsStatus().then(setOps).catch(() => setOps(null));
+  }, [isAdmin]);
+
+  function setFilter<K extends keyof CaseFilters>(key: K, value: CaseFilters[K]) {
+    setFilters((f) => ({ ...f, [key]: value || undefined }));
+  }
+
+  function saveView(e: React.FormEvent) {
+    e.preventDefault();
+    const name = viewName.trim();
+    if (!name) return;
+    const next = [...views.filter((v) => v.name !== name), { name, queue, filters }].slice(-10);
+    setViews(next);
+    localStorage.setItem(VIEWS_KEY, JSON.stringify(next));
+    setViewName('');
+  }
+
+  function applyView(name: string) {
+    const v = views.find((x) => x.name === name);
+    if (v) { setQueue(v.queue); setFilters(v.filters); }
+  }
+
+  function deleteView(name: string) {
+    const next = views.filter((v) => v.name !== name);
+    setViews(next);
+    localStorage.setItem(VIEWS_KEY, JSON.stringify(next));
+  }
 
   async function createCase(e: React.FormEvent) {
     e.preventDefault();
@@ -91,6 +144,50 @@ export function Dashboard({ me }: { me: Me }) {
           </button>
         ))}
       </div>
+
+      <div className="card inline" role="search">
+        <label>Search<input value={filters.q ?? ''} maxLength={60} onChange={(e) => setFilter('q', e.target.value)} placeholder="patient, category, source" /></label>
+        <label>Team
+          <select value={filters.team ?? ''} onChange={(e) => setFilter('team', e.target.value)}>
+            <option value="">Any</option>
+            {teams.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
+          </select>
+        </label>
+        <label>Received from<input type="date" onChange={(e) => setFilter('receivedFrom', e.target.value ? `${e.target.value}T00:00:00Z` : undefined)} /></label>
+        <label>Received to<input type="date" onChange={(e) => setFilter('receivedTo', e.target.value ? `${e.target.value}T23:59:59Z` : undefined)} /></label>
+        <label>Order
+          <select value={filters.sort ?? 'due'} onChange={(e) => setFilter('sort', e.target.value as CaseFilters['sort'])}>
+            <option value="due">Soonest due</option>
+            <option value="priority">Priority (escalated first)</option>
+          </select>
+        </label>
+      </div>
+
+      <form className="card inline" onSubmit={saveView}>
+        <label>Saved views
+          <select value="" onChange={(e) => applyView(e.target.value)}>
+            <option value="">Choose…</option>
+            {views.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
+          </select>
+        </label>
+        <label>Save current as<input value={viewName} maxLength={40} onChange={(e) => setViewName(e.target.value)} /></label>
+        <button>Save view</button>
+        {views.map((v) => <button type="button" key={v.name} aria-label={`Delete view ${v.name}`} onClick={() => deleteView(v.name)}>Delete {v.name}</button>)}
+      </form>
+
+      {isAdmin && ops && (
+        <div className="card">
+          <strong>Workers and escalations</strong>
+          <p className="muted small">
+            {ops.healthy ? 'Healthy' : 'Needs attention'}: {ops.workers.length} worker(s), {ops.deadLetters} dead-lettered event(s)
+            {ops.problems.length > 0 && ` — ${ops.problems.join('; ')}`}
+          </p>
+          <ul>
+            {ops.workers.map((w) => <li key={w.workerId}>{w.workerId}: {w.stale ? 'stalled' : 'alive'}, last beat {Math.round(w.secondsSinceBeat)} s ago, {w.loops} loops</li>)}
+          </ul>
+          <button onClick={() => setQueue('ESCALATED')}>Show escalated cases</button>
+        </div>
+      )}
 
       <table>
         <thead>

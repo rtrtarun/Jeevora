@@ -23,6 +23,7 @@ from jeevora.application.views import (
     ConsentView,
     DemoUserView,
     GapRunSummary,
+    JourneyAnalytics,
     MeResponse,
     PageResponse,
     TeamView,
@@ -68,6 +69,11 @@ def users(
 @router.get("/analytics/summary", response_model=AnalyticsSummary, **_OUT)
 def analytics(svc: Svc, actor: Reader) -> AnalyticsSummary:
     return svc.analytics.summary()
+
+
+@router.get("/analytics/journey", response_model=JourneyAnalytics, **_OUT)
+def journey_analytics(svc: Svc, actor: Reader) -> JourneyAnalytics:
+    return svc.analytics.journey()
 
 
 @router.post("/consents", response_model=ConsentView, status_code=201, **_OUT)

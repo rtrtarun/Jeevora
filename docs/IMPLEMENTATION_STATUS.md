@@ -7,13 +7,12 @@ test or a live check; **Partial** = implemented with a stated limitation; **Simu
 Backend: Python 3.12, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL (SQLite for local/test). Frontend: React + TypeScript.
 Verification: `just ci` (ruff, mypy, backend tests, web build); `just check` / `just prod-check <host>` for a running instance.
 
-## Current position (P2 in progress: everything except the delivery pipeline, P2.8)
+## Current position (P2 and P3 written locally; delivery pipeline and live provider untested)
 
-Stages S0, P0 and P1 are built (P1.10 waits for a real Auth0 tenant). In P2 the outbox, retries and dead letter, and
-worker health (P2.1 to P2.3), telemetry and alerts (P2.4, P2.5), feature flags and shadow mode (P2.6, P2.7), and
-resilience tests with a load baseline and the rollback rule with its CI check (P2.9, P2.10) are built. The delivery
-pipeline (P2.8) is not started: it needs a staging environment. P3 has not been started. Nothing has been pushed from
-this working copy since the last GitHub run.
+Stages S0, P0 and P1 are built (P1.10 is applied to the dev Auth0 tenant per the owner; its evidence is not recorded). P2.1 to
+P2.7, P2.9 and P2.10 are built. The delivery pipeline (P2.8) is written but has never run: it needs a staging host. All six P3
+items and the Phase 8 tool seam were added in this working copy; see the table for what each does and does not cover. Nothing
+has been committed or pushed, so none of this has run on GitHub Actions.
 
 | Stage | Items | State |
 |---|---|---|
@@ -24,16 +23,20 @@ this working copy since the last GitHub run.
 | P1.5, P1.6, P1.7 | rate limits and timeouts, Key Vault secrets, log redaction | Done |
 | P1.9 | abuse-case tests, ZAP triage, five findings fixed | Done (`dast` job green on GitHub Actions, 2026-10-30) |
 | P1.8 | CI scans, SBOMs, Semgrep, Dependabot | Done (all 11 `ci` jobs green on `main`, Dependabot ran; CodeQL dropped, see below) |
-| P1.10 | identity: organisation mapping, leaver switch, Auth0 as code, verification script | In progress: **not applied to a real Auth0 tenant** |
+| P1.10 | identity: organisation mapping, leaver switch, Auth0 as code, verification script | In progress: applied to the dev Auth0 tenant (owner-reported); **`verify_oidc.py` report and browser sign-in not yet recorded** |
 | P1.11 | database roles, backups, restore drill | Done (drill run locally, not on the production server) |
 | P2.1, P2.2, P2.3 | outbox, retries and dead letter, worker health | Done (tested on SQLite and PostgreSQL as the app and worker roles) |
 | P2.6, P2.7 | feature flags, shadow mode | Done (API only, no admin page; not tried in a pilot) |
 | P2.9, P2.10 | resilience tests, load baseline, rollback rule and check | Done locally; the `rollback-check` CI job has not run on GitHub yet |
 | P2.4, P2.5 | OpenTelemetry traces and metrics, alert rules with runbook, live drill | Done locally (collector and Prometheus in Docker); not deployed to Azure, the `alerts` CI job has not run on GitHub |
-| P2.8 | delivery pipeline | Not started (needs a staging environment) |
-| P3 (6 items) | analytics, communication model, real AI provider, dashboard filters, frontend hardening, integration ports | Not started |
+| P2.8 | delivery pipeline | Written, never run: `.github/workflows/deploy.yml` (build, push, cosign, staging, approval-gated production) and `scripts/deploy.sh` (migrate, smoke test, automatic rollback; tested with a stub). Needs a staging host, GitHub environments with reviewers, and secrets |
+| P3.1, P3.2 | analytics, communication model | Built: `GET /analytics/journey` (p50 and p90 per stage, ownership coverage, closure completeness, overdue by stage, delay reasons by rule, stage funnel, patient measures by channel); `POST /communications/{id}/patient-response`, `R-OUTREACH` task for failed, unacknowledged or not-understood messages (migration 0012). Not built: baseline-vs-Jeevora report, separate channel-preference store (consent channel is used) |
+| P3.3 | real AI provider | Built, see Phase 4; evaluation set and extra draft types not built |
+| P3.4 | dashboard filters and queues | Built (see Phase 3); not opened in a browser |
+| P3.5 | frontend hardening | Partial: Zod validation of the case list, ESLint with accessibility rules, Vitest, both in CI. Not built: generated API client, TanStack Query, Playwright |
+| P3.6 | integration ports | Built, off by default (`JEEVORA_INTEGRATIONS_ENABLED`): FHIR `DiagnosticReport` and `ServiceRequest` mappers, idempotent inbound endpoints, simulated ports in `integrations/ports.py` (dead-letter replay already existed, P2.2) |
 
-**Verified:** 684 backend tests pass on SQLite (15 PostgreSQL-only skipped) and 699 on PostgreSQL as the restricted
+**Verified:** 735 backend tests pass on SQLite (15 PostgreSQL-only skipped; the PostgreSQL run was not repeated after the P3 changes) and 699 on PostgreSQL as the restricted
 role (`just test-pg`, including the worker role sending the outbox for two organisations), including the 10 OAuth flow tests (local sockets work now); `ruff` and `mypy` are clean; the
 frontend builds (checked in a clean copy; the repository's own `node_modules` lacks the macOS Rollup binary). Run live
 on PostgreSQL 16: `jeevora-migrate` as the owner, the API and the worker as their restricted roles, the restore drill with
@@ -105,7 +108,7 @@ P1.9 and P1.10 can be marked Done. After that: P2 (reliability and operations).
 | Idempotency, source system and event ID | Built | `POST /api/v1/cases` returns `200` for a repeated event |
 | Ordered timeline without raw payloads | Built | `GET /api/v1/cases/{id}/timeline` (structured details only) |
 | Case list and journey UI | Built | `frontend/src/pages` |
-| Searchable list | Partial | filters by queue, status, owner; no free-text search |
+| Searchable list | Built | free-text `q` over patient id, category and source; filters for queue, status, owner, team and received date range; `sort=priority`; saved views are kept in the browser |
 
 ## Phase 3: Ownership, work queues and escalation
 
@@ -115,10 +118,10 @@ P1.9 and P1.10 can be marked Done. After that: P2 (reliability and operations).
 | Due dates from policy, overdue and unassigned detection | Built | `workflows/gap_detection.py` (`R-OVERDUE`, `R-UNASSIGNED`, acknowledgement overdue, referral stalled) |
 | Idempotent worker, duplicate-run safety | Built | `open_key` uniqueness; PostgreSQL advisory lock; tested |
 | Separate worker deployment | Built | `jeevora-worker` |
-| Queue categories | Partial | Unassigned (no person and no team), Overdue, Exception (now includes information requested, alternative provider and missed appointment); not due-soon, human review, integration failure |
+| Queue categories | Built | Unassigned, Overdue, Exception, Due soon (24 h), Appointment missed, Human review (open drafts), Blocked from closure, Integration failure (dead letters), Escalated, Needs outreach |
 | Escalation chains | Built | ladder per stage (`escalation_rule`), destinations team lead and administrator, `ESCALATED` events; `tests/integration/test_ownership_escalation.py` |
 | Team queues, teams and members, hand-off history | Built | `POST /teams`, `/teams/{code}/members`, `GET /cases/{id}/ownership-history`; ARCHITECTURE.md 8.7a |
-| Worker dashboard | Partial | `GET /operations/status` (heartbeats, outbox lag, dead letters); no UI page |
+| Worker dashboard | Partial | `GET /operations/status`; an administrator panel on the dashboard shows workers and dead letters |
 | Retry limits, dead-letter handling, outbox | Built | P2.1, P2.2; `tests/integration/test_outbox.py`; replay and discard are API only |
 
 ## Phase 4: AI assistance and orchestration
@@ -130,8 +133,8 @@ P1.9 and P1.10 can be marked Done. After that: P2 (reliability and operations).
 | Output validation, source-event grounding, clinical-wording rejection | Built | `AiOrchestrator._validate_*` |
 | Non-AI fallback, feature flag | Built | `TemplateGateway`, `JEEVORA_AI_ENABLED` |
 | Capabilities | Partial | case summary and notification draft; no referral follow-up, escalation or handoff drafts |
-| Real model provider (Foundry or other) | Not built | only the template gateway exists |
-| Versioned prompt catalogue, timeouts, bounded retries, evaluation set | Not built | exceptions fall back immediately; guardrails covered by tests only |
+| Real model provider | Built, never run against a live provider | `agents/llm.py` over `openai`, `azure_openai` or `anthropic` transports (`JEEVORA_AI_PROVIDER`, `_MODEL`, `_API_KEY`, `_ENDPOINT`); timeouts, bounded retries, circuit breaker, token and latency metrics; output schema-checked, then the existing grounding checks; any failure falls back to the template; tested with scripted transports only |
+| Versioned prompt catalogue | Built | `agents/prompts.py`; the prompt version is part of `generated_by` on each draft. Not built: evaluation set gated in CI, multilingual drafts, immutable original plus separate edits, `REVISION_REQUIRED` and `EXPIRED` |
 
 ## Phase 5: Human-in-the-loop approval
 
@@ -167,7 +170,11 @@ P1.9 and P1.10 can be marked Done. After that: P2 (reliability and operations).
 
 ## Phase 8: MCP tool integration
 
-Not built. No tool use case approved. The seam would be `agents/` with an allow-listed tool registry, policy gate and audit.
+Built as a read-only seam, off by default (`JEEVORA_MCP_ENABLED`). `application/tools.py` is an allow-listed registry (`list_cases`,
+`get_case`, `check_closure`): each tool names its permission, validates its arguments, is audited (`TOOL_CALLED`, `TOOL_DENIED`) and
+runs as the caller's own role; a tool that changes state cannot be registered. `api/mcp.py` serves it as MCP over HTTP (JSON-RPC:
+`initialize`, `tools/list`, `tools/call`) at `/api/v1/mcp`, drawing on the AI request budget. No write tools and no real agent has
+been connected; `tests/integration/test_mcp_tools.py`.
 
 ## Phase 9: Security hardening and tenancy
 
@@ -180,7 +187,7 @@ Not built. No tool use case approved. The seam would be `agents/` with an allow-
 | Non-root, read-only container | Built | `backend/Dockerfile`, `docker-compose.prod.yml` |
 | Web sign-in with OAuth2 (Authorization Code + PKCE) | Built | `frontend/src/auth/oidc.ts`; verified in a browser against a local dev IdP (`just up-oidc`); not yet run against a real Auth0 tenant |
 | Token acquisition for service identities (client credentials) | Built | IdP-side; `just token`; covered by tests |
-| Auth0 tenant, Action and role assignment | Partial | tenant as code, claim Action (unit-tested) and joiner/leaver runbook in `infra/auth0/`; `scripts/verify_oidc.py` passes against the local dev IdP; **not applied to a real tenant** |
+| Auth0 tenant, Action and role assignment | Partial | tenant as code, claim Action (unit-tested) and joiner/leaver runbook in `infra/auth0/`; `scripts/verify_oidc.py` passes against the local dev IdP; applied to the dev tenant (owner-reported), **no recorded run against it yet** |
 | Organisation scoping (`org_id` on tenant tables, strict session scoping, per-organisation idempotency) | Built | `infrastructure/tenancy.py`; `tests/integration/test_tenancy.py` covers reads, writes, counts, API isolation, gap detection and migration backfill |
 | Database row-level security | Built | migration 0008, `infrastructure/rls.py`; `tests/integration/test_rls.py` (PostgreSQL); the whole suite also runs on PostgreSQL as the restricted role (`just test-pg`) |
 | Claim-to-organisation mapping, leaver deactivation | Built | `OIDC_ORG_CLAIM`, `POST /users/{u}/deactivate`; `tests/integration/test_identity.py` |

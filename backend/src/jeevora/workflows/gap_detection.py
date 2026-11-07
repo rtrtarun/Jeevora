@@ -7,10 +7,11 @@ from datetime import datetime
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from jeevora.application.outreach import case_needs_outreach
 from jeevora.application.services import Services
 from jeevora.domain.actor import Actor
-from jeevora.domain.enums import CASE_OPEN, CaseStatus, ShadowKind, TaskStatus, TaskType
-from jeevora.infrastructure.models import CaseRecord, Organization, TaskItem
+from jeevora.domain.enums import CASE_OPEN, ApprovalStatus, CaseStatus, ShadowKind, TaskStatus, TaskType
+from jeevora.infrastructure.models import CaseRecord, Communication, Organization, TaskItem
 from jeevora.infrastructure.tenancy import scope_session
 from jeevora.runtime import Runtime
 
@@ -19,6 +20,7 @@ log = logging.getLogger(__name__)
 R_OVERDUE = "R-OVERDUE"
 R_UNASSIGNED = "R-UNASSIGNED"
 R_ESCALATION = "R-ESCALATION"
+R_OUTREACH = "R-OUTREACH"
 _ADVISORY_LOCK_KEY = 7_414_001  # arbitrary, stable key for the single gap-detection lease
 
 
@@ -117,6 +119,12 @@ class GapDetectionService:
             )
             summary.state_changes += 1
             overdue = False
+            for m in s.scalars(
+                select(Communication).where(
+                    Communication.case_id == c.id, Communication.approval_status == ApprovalStatus.APPROVED
+                )
+            ):
+                m.human_outreach_required = True  # an unacknowledged message needs a person, not another send
         elif overdue and c.status == CaseStatus.REFERRAL_SENT:
             c = svc.workflow.transition(
                 c, CaseStatus.REFERRAL_STALLED, system, f"Referral response overdue (due {c.next_action_due_at})"
@@ -132,6 +140,16 @@ class GapDetectionService:
             "No owner or team assigned" if c.owner_id is None else "Owner is no longer active and no team is assigned"
         )
         self._reconcile(svc, s, c, R_UNASSIGNED, unassigned, reason, summary, now)
+        self._reconcile(
+            svc,
+            s,
+            c,
+            R_OUTREACH,
+            case_needs_outreach(s, c.id),
+            "Human outreach to the patient is required",
+            summary,
+            now,
+        )
         self._escalate(svc, s, c, summary, now)
 
     def _evaluate_shadow(self, svc: Services, c: CaseRecord, summary: RunSummary, now: datetime) -> None:

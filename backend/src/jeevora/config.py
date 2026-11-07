@@ -8,7 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Settings that are credentials or keys. In production they come from Key Vault (security/secrets.py), not from a
 # plain environment variable or .env file.
-SECRET_FIELDS = ("database_url", "migrate_database_url", "worker_database_url", "audit_chain_key")
+SECRET_FIELDS = ("database_url", "migrate_database_url", "worker_database_url", "audit_chain_key", "ai_api_key")
+AI_PROVIDERS = ("openai", "azure_openai", "anthropic")
 
 
 class ConfigurationError(RuntimeError):
@@ -120,8 +121,24 @@ class Settings(BaseSettings):
     # Setting names filled from Key Vault (set by the loader, never by configuration).
     keyvault_resolved: frozenset[str] = frozenset()
 
+    # FHIR inbound endpoints and the integration ports (plan P3.6). Off by default: the endpoints answer 404.
+    integrations_enabled: bool = False
+
+    # Read-only MCP tool endpoint for external agents (plan Phase 8). Off by default: the endpoint answers 404.
+    mcp_enabled: bool = False
+
     ai_enabled: bool = True
+    # `template` (no model), `openai`, `azure_openai` or `anthropic`. Any provider failure falls back to the template.
     ai_provider: str = "template"
+    ai_model: str | None = None  # model name; for azure_openai the deployment name
+    ai_api_key: SecretStr | None = None
+    ai_endpoint: str | None = None  # required for azure_openai; optional gateway URL for the others
+    ai_api_version: str = "2024-10-21"  # azure_openai only
+    ai_max_output_tokens: int = Field(default=600, ge=50, le=4000)
+    ai_timeout_seconds: float = Field(default=10, gt=0)
+    ai_max_retries: int = Field(default=2, ge=0, le=5)
+    ai_breaker_threshold: int = Field(default=5, ge=1)
+    ai_breaker_reset_seconds: float = Field(default=60, gt=0)
 
     cors_allowed_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
     trusted_hosts: list[str] = Field(default_factory=list)
@@ -172,6 +189,10 @@ class Settings(BaseSettings):
                 raise ConfigurationError(f"auth_mode=oidc requires: {names}")
             if any(a.lower() == "none" or a.upper().startswith("HS") for a in self.oidc_algorithms):
                 raise ConfigurationError("JEEVORA_OIDC_ALGORITHMS must be asymmetric (e.g. RS256, ES256)")
+        if self.ai_provider != "template":
+            ai_problems = self._ai_problems()
+            if ai_problems:
+                raise ConfigurationError("Invalid AI configuration: " + "; ".join(ai_problems))
         if not self.is_production:
             return
         problems: list[str] = []
@@ -202,6 +223,20 @@ class Settings(BaseSettings):
             problems.append("JEEVORA_CORS_ALLOWED_ORIGINS must be an explicit list of https:// origins")
         if problems:
             raise ConfigurationError("Unsafe production configuration: " + "; ".join(problems))
+
+    def _ai_problems(self) -> list[str]:
+        problems: list[str] = []
+        if self.ai_provider not in AI_PROVIDERS:
+            return [f"JEEVORA_AI_PROVIDER must be one of {', '.join(AI_PROVIDERS)}"]
+        if not self.ai_model:
+            problems.append("JEEVORA_AI_MODEL is required")
+        if self.ai_api_key is None and not self._from_vault_later("ai_api_key"):
+            problems.append("JEEVORA_AI_API_KEY is required")
+        if self.ai_provider == "azure_openai" and not self.ai_endpoint:
+            problems.append("JEEVORA_AI_ENDPOINT is required for azure_openai")
+        if self.is_production and self.ai_endpoint and not self.ai_endpoint.startswith("https://"):
+            problems.append("JEEVORA_AI_ENDPOINT must be https:// in production")
+        return problems
 
     def _from_vault_later(self, name: str) -> bool:
         """A secret that is configured to come from Key Vault but has not been fetched yet (`just prod-config`)."""

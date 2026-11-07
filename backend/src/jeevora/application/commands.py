@@ -18,6 +18,7 @@ from jeevora.domain.enums import (
     ReferralEventType,
     Role,
     TaskStatus,
+    UnderstandingStatus,
 )
 
 # Request contracts (validated at the API boundary and consumed unchanged by the services).
@@ -122,6 +123,13 @@ class DraftApproveCommand(CamelModel):
 
 class DraftRejectCommand(CamelModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class PatientResponseCommand(CamelModel):
+    """What staff learned from the patient about an approved message (coded; no free text is stored)."""
+
+    understanding_status: UnderstandingStatus
+    support_requested: bool = False
 
 
 class OutboxDecisionCommand(CamelModel):

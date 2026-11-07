@@ -8,7 +8,15 @@ from jeevora.application.commands import ActionCommand
 from jeevora.application.evidence import EvidenceService
 from jeevora.application.guards import require_open, require_text, require_version
 from jeevora.domain.actor import Actor
-from jeevora.domain.enums import ActionType, ApprovalStatus, CaseStatus, EvidenceType, Pathway, Role
+from jeevora.domain.enums import (
+    ActionType,
+    ApprovalStatus,
+    CaseStatus,
+    EvidenceType,
+    Pathway,
+    Role,
+    UnderstandingStatus,
+)
 from jeevora.domain.errors import ApiError
 from jeevora.domain.permissions import Permission
 from jeevora.infrastructure.models import CaseRecord, Communication
@@ -146,6 +154,10 @@ class CaseActionService:
         )
         for m in approved:
             m.acknowledgement_status = "ACKNOWLEDGED"
+            m.human_outreach_required = m.support_requested or m.understanding_status in (
+                UnderstandingStatus.PARTIAL,
+                UnderstandingStatus.NOT_UNDERSTOOD,
+            )
         return self.workflow.transition(c, S.ACKNOWLEDGED, actor, "Acknowledgement recorded")
 
     def _clinical_decision(self, c: CaseRecord, cmd: ActionCommand, actor: Actor) -> CaseRecord:

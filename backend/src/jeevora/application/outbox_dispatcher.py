@@ -114,6 +114,7 @@ def _send_notification(svc: Services, ev: OutboxEvent) -> OutboxStatus:
         svc.evidence.record(c.id, EvidenceType.NOTIFICATION_DELIVERED, f"communication:{m.id}", actor)
         svc.workflow.transition(c, CaseStatus.NOTIFICATION_SENT, actor, "Approved notification delivered (simulated)")
     else:
+        m.human_outreach_required = True  # a person must reach the patient another way
         svc.workflow.transition(
             c, CaseStatus.NOTIFICATION_FAILED, actor, "Approved notification failed to deliver (simulated)"
         )

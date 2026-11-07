@@ -69,6 +69,15 @@ class ConsentStatus(NameEnum):
     WITHDRAWN = auto()
 
 
+class UnderstandingStatus(NameEnum):
+    """How the patient reported understanding a message, as recorded by staff (never inferred)."""
+
+    UNKNOWN = auto()
+    UNDERSTOOD = auto()
+    PARTIAL = auto()
+    NOT_UNDERSTOOD = auto()
+
+
 class CareDecision(NameEnum):
     """A coded record of the care decision a clinician documented. Jeevora stores it and never interprets it."""
 

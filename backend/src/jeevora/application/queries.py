@@ -1,7 +1,9 @@
 import uuid
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
 from jeevora.application.access import can_read, read_condition
@@ -24,7 +26,15 @@ from jeevora.application.views import (
     TaskView,
 )
 from jeevora.domain.actor import Actor
-from jeevora.domain.enums import CASE_OPEN, CaseStatus, DeliveryStatus, TaskStatus, TaskType
+from jeevora.domain.enums import (
+    CASE_OPEN,
+    ApprovalStatus,
+    CaseStatus,
+    DeliveryStatus,
+    OutboxStatus,
+    TaskStatus,
+    TaskType,
+)
 from jeevora.domain.errors import ApiError
 from jeevora.infrastructure.models import (
     Appointment,
@@ -35,6 +45,7 @@ from jeevora.infrastructure.models import (
     ClosureRecord,
     Communication,
     Evidence,
+    OutboxEvent,
     Referral,
     TaskItem,
     Team,
@@ -60,7 +71,34 @@ _STATUS_FLAGS = {
     CaseStatus.ALTERNATIVE_PROVIDER_REQUIRED: "Referral rejected; an alternative provider is required",
     CaseStatus.APPOINTMENT_MISSED: "Appointment missed; rebooking required",
 }
-_QUEUES = ("ALL", "OPEN", "UNASSIGNED", "OVERDUE", "EXCEPTION")
+_QUEUES = (
+    "ALL",
+    "OPEN",
+    "UNASSIGNED",
+    "OVERDUE",
+    "EXCEPTION",
+    "DUE_SOON",
+    "APPOINTMENT_MISSED",
+    "HUMAN_REVIEW",
+    "BLOCKED_FROM_CLOSURE",
+    "INTEGRATION_FAILURE",
+    "ESCALATED",
+    "OUTREACH",
+)
+DUE_SOON_HOURS = 24
+MAX_SEARCH_CHARS = 60
+_OPEN_DRAFT = (ApprovalStatus.DRAFT, ApprovalStatus.EDITED)
+
+
+@dataclass(frozen=True)
+class CaseFilters:
+    """Optional narrowing of a case list; every field that is set must match."""
+
+    team: str | None = None
+    received_from: datetime | None = None
+    received_to: datetime | None = None
+    text: str | None = None  # matches the synthetic patient id, result category or source system
+    sort: str = "due"  # `due` (soonest action first) or `priority` (escalated, then overdue, then due)
 
 
 class CaseQueryService:
@@ -81,12 +119,16 @@ class CaseQueryService:
         page: int,
         size: int,
         actor: Actor | None = None,
+        filters: CaseFilters | None = None,
     ) -> PageResponse[CaseView]:
         page, safe_size = clamp(page, size, MAX_CASE_PAGE_SIZE)
         now = self.rt.clock.now()
+        f = filters or CaseFilters()
         q = (queue or "ALL").upper()
         if q not in _QUEUES:
-            raise ApiError.bad_request("INVALID_QUEUE", "queue must be ALL, OPEN, UNASSIGNED, OVERDUE or EXCEPTION")
+            raise ApiError.bad_request("INVALID_QUEUE", f"queue must be one of {', '.join(_QUEUES)}")
+        if f.sort not in ("due", "priority"):
+            raise ApiError.bad_request("INVALID_SORT", "sort must be due or priority")
         conditions: list[ColumnElement[bool]] = []
         scope = read_condition(self.session, self.rt, actor) if actor is not None else None
         if scope is not None:
@@ -103,19 +145,52 @@ class CaseQueryService:
             conditions.append(CaseRecord.next_action_due_at < now)
         elif q == "EXCEPTION":
             conditions.append(CaseRecord.status.in_(EXCEPTION_STATUSES))
+        elif q == "DUE_SOON":
+            soon = now + timedelta(hours=DUE_SOON_HOURS)
+            conditions.append(CaseRecord.next_action_due_at.between(now, soon))
+        elif q == "APPOINTMENT_MISSED":
+            conditions.append(CaseRecord.status == CaseStatus.APPOINTMENT_MISSED)
+        elif q == "HUMAN_REVIEW":
+            conditions.append(
+                CaseRecord.id.in_(select(Communication.case_id).where(Communication.approval_status.in_(_OPEN_DRAFT)))
+            )
+        elif q == "BLOCKED_FROM_CLOSURE":
+            conditions.append(
+                (CaseRecord.status == CaseStatus.OPEN_ACTION_REQUIRED)
+                & (CaseRecord.previous_status == CaseStatus.CLOSURE_REVIEW_PENDING)
+            )
+        elif q == "INTEGRATION_FAILURE":
+            conditions.append(
+                CaseRecord.id.in_(select(OutboxEvent.case_id).where(OutboxEvent.status == OutboxStatus.DEAD_LETTER))
+            )
+        elif q == "ESCALATED":
+            conditions.append(CaseRecord.escalation_level > 0)
+        elif q == "OUTREACH":
+            conditions.append(
+                CaseRecord.id.in_(select(Communication.case_id).where(Communication.human_outreach_required.is_(True)))
+            )
+        if f.team:
+            conditions.append(CaseRecord.owner_team_id.in_(select(Team.id).where(Team.code == f.team)))
+        if f.received_from is not None:
+            conditions.append(CaseRecord.received_at >= f.received_from)
+        if f.received_to is not None:
+            conditions.append(CaseRecord.received_at <= f.received_to)
+        if f.text and f.text.strip():
+            term = f.text.strip()[:MAX_SEARCH_CHARS]
+            conditions.append(
+                or_(
+                    CaseRecord.synthetic_patient_id.icontains(term, autoescape=True),
+                    CaseRecord.result_category.icontains(term, autoescape=True),
+                    CaseRecord.source_system.icontains(term, autoescape=True),
+                )
+            )
 
         total = self.session.scalar(select(func.count()).select_from(CaseRecord).where(*conditions)) or 0
-        stmt = (
-            select(CaseRecord)
-            .where(*conditions)
-            .order_by(
-                CaseRecord.closure_status.desc(),
-                CaseRecord.next_action_due_at.asc().nulls_last(),
-                CaseRecord.id,
-            )
-            .limit(safe_size)
-            .offset(page * safe_size)
-        )
+        order: list[Any] = [CaseRecord.closure_status.desc()]
+        if f.sort == "priority":
+            order.append(CaseRecord.escalation_level.desc())
+        order += [CaseRecord.next_action_due_at.asc().nulls_last(), CaseRecord.id]
+        stmt = select(CaseRecord).where(*conditions).order_by(*order).limit(safe_size).offset(page * safe_size)
         records = list(self.session.scalars(stmt))
         return PageResponse[CaseView](items=self.views(records), page=page, size=safe_size, total=total)
 
@@ -287,6 +362,9 @@ def communication_view(m: Communication) -> CommunicationView:
         sent_at=m.sent_at,
         delivery_status=DeliveryStatus.QUEUED if m.queued_at is not None else m.delivery_status,
         acknowledgement_status=m.acknowledgement_status,
+        understanding_status=m.understanding_status,
+        support_requested=m.support_requested,
+        human_outreach_required=m.human_outreach_required,
         draft_text=m.draft_text,
         ai_generated=m.ai_generated,
         generated_by=m.generated_by,

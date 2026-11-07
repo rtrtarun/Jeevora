@@ -14,6 +14,7 @@ from jeevora.application.drafts import DraftService
 from jeevora.application.evidence import EvidenceService
 from jeevora.application.features import FeatureFlags
 from jeevora.application.outbox import OperationsService, OutboxService
+from jeevora.application.outreach import OutreachService
 from jeevora.application.ownership import OwnershipService
 from jeevora.application.queries import CaseQueryService
 from jeevora.application.referrals import ReferralService
@@ -42,6 +43,10 @@ class Services:
     @cached_property
     def consent(self) -> ConsentService:
         return ConsentService(self.session, self.rt, self.audit)
+
+    @cached_property
+    def outreach(self) -> OutreachService:
+        return OutreachService(self.session, self.rt, self.audit)
 
     @cached_property
     def ownership(self) -> OwnershipService:

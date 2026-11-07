@@ -3,8 +3,9 @@
 Configuration as code for the Auth0 tenant, the claim-adding Action and the joiner/leaver process. **Status:** the
 Action is unit-tested (`node --test infra/auth0/actions/add-jeevora-claims.test.js`), `scripts/verify_oidc.py` is proven
 against the repository's local dev identity provider, and the API side (claim-to-organisation mapping, user
-deactivation) is covered by `backend/tests/integration/test_identity.py`. **It has not been applied to a real Auth0
-tenant**: the remaining step is the run in [Closing B1 and B2](#closing-b1-and-b2).
+deactivation) is covered by `backend/tests/integration/test_identity.py`. **It is applied to the development tenant
+`rtrtarun.us.auth0.com` (reported by the owner); the `verify_oidc.py` report and the browser sign-in result are not
+recorded yet**: the remaining step is the run in [Closing B1 and B2](#closing-b1-and-b2).
 
 ## What is configured
 
@@ -24,15 +25,15 @@ API settings that match: `JEEVORA_OIDC_ROLES_CLAIM=<ns>roles`, `JEEVORA_OIDC_USE
 ## Test accounts (local development tenant)
 
 Dummy accounts for trying the sign-in locally against the development tenant `rtrtarun.us.auth0.com`
-(API `http://localhost:8080`, web `http://localhost:5173`). Synthetic data only; the accounts are only useful with a
-locally running stack, so do not reuse these passwords anywhere.
+(API `http://localhost:8080`, web `http://localhost:5173`). Synthetic data only. Passwords are not kept in the
+repository: set them in the Auth0 dashboard (Users) and keep them in your password manager.
 
-| E-mail | Password | Role | Expected result |
-|---|---|---|---|
-| `coordinator@jeevora.test` | `OZAxjY_EyAWE9MMMaA1!` | coordinator | signs in; `GET /api/v1/me` shows `COORDINATOR` |
-| `clinician@jeevora.test` | `0adzDvPG-C7MYekpaA1!` | clinician | signs in as `CLINICIAN` |
-| `admin@jeevora.test` | `LDBXrwXwojk2c2dcaA1!` | admin | signs in as `ADMIN` (teams, users, deactivation) |
-| `norole@jeevora.test` | `mq1Rmbdbc16n2MpyaA1!` | none | refused: "This account has no Jeevora role" |
+| E-mail | Role | Expected result |
+|---|---|---|
+| `coordinator@jeevora.test` | coordinator | signs in; `GET /api/v1/me` shows `COORDINATOR` |
+| `clinician@jeevora.test` | clinician | signs in as `CLINICIAN` |
+| `admin@jeevora.test` | admin | signs in as `ADMIN` (teams, users, deactivation) |
+| `norole@jeevora.test` | none | refused: "This account has no Jeevora role" |
 
 To try it: start the stack in OIDC mode against the tenant (the API settings are listed under *What is configured*
 and in step 4 below), open `http://localhost:5173`, click **Sign in** and enter an account on the Auth0 screen. On the

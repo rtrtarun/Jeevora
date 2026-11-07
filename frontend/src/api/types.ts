@@ -13,7 +13,27 @@ export type AppointmentStatus = 'NONE' | 'BOOKED' | 'CONFIRMED' | 'ATTENDED' | '
 
 export type Pathway = 'REFERRAL' | 'CONFIRMATION';
 export type Role = 'COORDINATOR' | 'CLINICIAN' | 'ADMIN' | 'AUDITOR' | 'INTEGRATION';
-export type Queue = 'OPEN' | 'UNASSIGNED' | 'OVERDUE' | 'EXCEPTION' | 'ALL';
+export type Queue =
+  | 'OPEN' | 'UNASSIGNED' | 'OVERDUE' | 'EXCEPTION' | 'ALL'
+  | 'DUE_SOON' | 'APPOINTMENT_MISSED' | 'HUMAN_REVIEW' | 'BLOCKED_FROM_CLOSURE' | 'INTEGRATION_FAILURE'
+  | 'ESCALATED' | 'OUTREACH';
+
+export interface CaseFilters {
+  team?: string;
+  receivedFrom?: string;
+  receivedTo?: string;
+  q?: string;
+  sort?: 'due' | 'priority';
+}
+
+export interface OperationsStatus {
+  healthy: boolean;
+  workers: { workerId: string; lastBeatAt: string; secondsSinceBeat: number; stale: boolean; loops: number }[];
+  outboxCounts: Record<string, number>;
+  oldestPendingAgeSeconds?: number;
+  deadLetters: number;
+  problems: string[];
+}
 
 export interface Team { id: string; code: string; name: string; handlesRole?: string; members: string[]; leads: string[] }
 

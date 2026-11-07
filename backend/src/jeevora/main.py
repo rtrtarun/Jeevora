@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
-from jeevora.api import auth, cases, drafts, health, operations, platform
+from jeevora.api import auth, cases, drafts, health, integrations, mcp, operations, platform
 from jeevora.api.errors import register_error_handlers
 from jeevora.api.middleware import (
     BodySizeLimitMiddleware,
@@ -80,7 +80,16 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     app.state.runtime = rt
     register_error_handlers(app)
     app.include_router(health.router)
-    api_routers = (auth.router, cases.router, drafts.router, platform.router, operations.router)
+    api_routers = (
+        auth.router,
+        cases.router,
+        drafts.router,
+        drafts.communications_router,
+        platform.router,
+        operations.router,
+        integrations.router,
+        mcp.router,
+    )
     for router in api_routers:
         app.include_router(router, prefix=API_PREFIX)
     if s.legacy_api_alias:

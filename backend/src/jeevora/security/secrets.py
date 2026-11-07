@@ -119,5 +119,5 @@ def resolve_keyvault_secrets(settings: Settings, fetcher: SecretFetcher | None =
     resolved: dict[str, Any] = {}
     for field, secret_name in mapping.items():
         value = fetcher(secret_name)
-        resolved[field] = SecretStr(value) if field == "audit_chain_key" else value
+        resolved[field] = SecretStr(value) if field in ("audit_chain_key", "ai_api_key") else value
     return settings.model_copy(update={**resolved, "keyvault_resolved": frozenset(resolved)})

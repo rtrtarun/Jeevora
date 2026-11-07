@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Response
@@ -41,6 +42,7 @@ from jeevora.application.commands import (
 )
 from jeevora.application.pagination import DEFAULT_PAGE_SIZE
 from jeevora.application.queries import (
+    CaseFilters,
     appointment_view,
     audit_view,
     communication_view,
@@ -88,10 +90,16 @@ def list_cases(
     queue: str = "ALL",
     status: CaseStatus | None = None,
     owner: str | None = None,
+    team: Annotated[str | None, Query(max_length=40)] = None,
+    received_from: Annotated[datetime | None, Query(alias="receivedFrom")] = None,
+    received_to: Annotated[datetime | None, Query(alias="receivedTo")] = None,
+    q: Annotated[str | None, Query(max_length=60)] = None,
+    sort: Annotated[str, Query(max_length=10)] = "due",
     page: Annotated[int, Query(ge=0)] = 0,
     size: Annotated[int, Query(ge=1)] = 25,
 ) -> PageResponse[CaseView]:
-    return svc.queries.search(queue, status, owner, page, size, actor)
+    filters = CaseFilters(team=team, received_from=received_from, received_to=received_to, text=q, sort=sort)
+    return svc.queries.search(queue, status, owner, page, size, actor, filters)
 
 
 @router.get("/cases/{case_id}", response_model=CaseDetail, **_OUT)

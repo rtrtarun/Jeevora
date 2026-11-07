@@ -6,9 +6,9 @@ from jeevora.agents.types import CaseContext, DraftResult, SummaryResult
 class ModelGateway(Protocol):
     """Isolation boundary for model providers.
 
-    Implementations may summarise and draft; they never change state, ownership or closure. A provider
-    (for example Microsoft Foundry) is added as another implementation registered under its name and
-    selected with JEEVORA_AI_PROVIDER; none is wired in this prototype.
+    Implementations may summarise and draft; they never change state, ownership or closure. Providers
+    (`LlmGateway` for openai, azure_openai, anthropic) are registered under their name in `Runtime.gateways`
+    and selected with JEEVORA_AI_PROVIDER; `template` is the default and the fallback.
     """
 
     name: str

@@ -16,7 +16,15 @@ from jeevora.application.queries import communication_view
 from jeevora.application.shadow import ShadowService
 from jeevora.application.views import CommunicationView, PageResponse
 from jeevora.domain.actor import Actor
-from jeevora.domain.enums import ApprovalStatus, CaseStatus, ConsentPurpose, DeliveryStatus, OutboxKind, ShadowKind
+from jeevora.domain.enums import (
+    ApprovalStatus,
+    CaseStatus,
+    ConsentPurpose,
+    DeliveryStatus,
+    OutboxKind,
+    ShadowKind,
+    UnderstandingStatus,
+)
 from jeevora.domain.errors import ApiError
 from jeevora.domain.permissions import Permission
 from jeevora.infrastructure.models import CaseRecord, Communication
@@ -87,6 +95,9 @@ class DraftService:
             approval_status=ApprovalStatus.DRAFT,
             delivery_status=DeliveryStatus.NOT_SENT,
             acknowledgement_status="NONE",
+            understanding_status=UnderstandingStatus.UNKNOWN,
+            support_requested=False,
+            human_outreach_required=False,
             draft_text=result.text,
             ai_generated=True,
             generated_by=f"{result.generated_by} (fallback)" if result.fallback else result.generated_by,

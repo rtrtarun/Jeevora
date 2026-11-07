@@ -13,6 +13,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
+    false,
 )
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -36,6 +37,7 @@ from jeevora.domain.enums import (
     ShadowKind,
     TaskStatus,
     TaskType,
+    UnderstandingStatus,
 )
 from jeevora.infrastructure.db import UTCDateTime
 
@@ -339,6 +341,12 @@ class Communication(OrgScoped, Base):
     queued_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     delivery_status: Mapped[DeliveryStatus] = mapped_column(_enum(DeliveryStatus, 20), default=DeliveryStatus.NOT_SENT)
     acknowledgement_status: Mapped[str] = mapped_column(String(20), default="NONE")
+    # Patient-side outcome of the message (plan P3.2). `human_outreach_required` raises the R-OUTREACH task.
+    understanding_status: Mapped[UnderstandingStatus] = mapped_column(
+        _enum(UnderstandingStatus, 20), default=UnderstandingStatus.UNKNOWN, server_default="UNKNOWN"
+    )
+    support_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    human_outreach_required: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     draft_text: Mapped[str] = mapped_column(String(2000))
     ai_generated: Mapped[bool] = mapped_column(Boolean)
     generated_by: Mapped[str | None] = mapped_column(String(60))

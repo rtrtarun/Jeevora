@@ -34,8 +34,12 @@ typecheck:
 web-build:
     cd frontend && npm run build
 
+# Frontend lint (ESLint with accessibility rules) and unit tests (Vitest)
+web-check:
+    cd frontend && npm run lint && npm test
+
 # Everything CI runs; run before every release
-ci: lint typecheck test web-build
+ci: lint typecheck test web-check web-build
 
 # API with reload on :8080 (SQLite, demo users, seeded data)
 dev-api:

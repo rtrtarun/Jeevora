@@ -3,15 +3,28 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Query
 
-from jeevora.api.deps import Approver, Drafter, Svc
-from jeevora.application.commands import DraftApproveCommand, DraftEditCommand, DraftRejectCommand
+from jeevora.api.deps import AckRecorder, Approver, Drafter, Svc
+from jeevora.application.commands import (
+    DraftApproveCommand,
+    DraftEditCommand,
+    DraftRejectCommand,
+    PatientResponseCommand,
+)
 from jeevora.application.outbox_dispatcher import dispatch_inline
 from jeevora.application.pagination import DEFAULT_PAGE_SIZE
 from jeevora.application.queries import communication_view
 from jeevora.application.views import CommunicationView, PageResponse
 
 router = APIRouter(prefix="/drafts")
+communications_router = APIRouter(prefix="/communications")
 _OUT: dict[str, Any] = {"response_model_exclude_none": True}
+
+
+@communications_router.post("/{communication_id}/patient-response", response_model=CommunicationView, **_OUT)
+def patient_response(
+    communication_id: uuid.UUID, cmd: PatientResponseCommand, svc: Svc, actor: AckRecorder
+) -> CommunicationView:
+    return communication_view(svc.outreach.record_response(communication_id, cmd, actor))
 
 
 @router.get("", response_model=PageResponse[CommunicationView], **_OUT)

@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from jeevora.agents.factory import build_llm_gateway
 from jeevora.agents.gateway import ModelGateway
 from jeevora.agents.template import TemplateGateway
 from jeevora.config import Settings
@@ -58,6 +59,9 @@ def build_runtime(settings: Settings, database_url: str | None = None) -> Runtim
     template = TemplateGateway()
     sealer = AuditChainSealer(settings.audit_key_bytes)
     session_factory = create_session_factory(engine, sealer)
+    gateways: dict[str, ModelGateway] = {template.name: template}
+    if (llm := build_llm_gateway(settings)) is not None:
+        gateways[llm.name] = llm
     return Runtime(
         settings=settings,
         engine=engine,
@@ -69,5 +73,5 @@ def build_runtime(settings: Settings, database_url: str | None = None) -> Runtim
         audit_sealer=sealer,
         oidc=OidcVerifier(settings) if settings.auth_mode == "oidc" else None,
         limiter=_build_limiter(settings),
-        gateways={template.name: template},
+        gateways=gateways,
     )

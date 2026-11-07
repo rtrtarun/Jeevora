@@ -1,0 +1,29 @@
+name: remote deploy
+description: Run scripts/deploy.sh for one image tag on a host over SSH (host key pinned, no secret echoed).
+
+inputs:
+  tag: { description: Image tag, required: true }
+  host: { description: SSH host, required: true }
+  user: { description: SSH user, required: true }
+  ssh-key: { description: Private key, required: true }
+  known-hosts: { description: Pinned host key line(s), required: true }
+  public-host: { description: Public host name the smoke test sends, required: true }
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SSH_KEY: ${{ inputs.ssh-key }}
+        KNOWN_HOSTS: ${{ inputs.known-hosts }}
+        TAG: ${{ inputs.tag }}
+        TARGET: ${{ inputs.user }}@${{ inputs.host }}
+        PUBLIC_HOST: ${{ inputs.public-host }}
+      run: |
+        set -euo pipefail
+        install -d -m 700 ~/.ssh
+        printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+        printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+        # The host keeps a checkout at ~/jeevora; TAG was validated by the build job and is validated again by the script.
+        ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes "$TARGET" \
+          "cd ~/jeevora && git fetch --tags --quiet && git checkout --quiet 'refs/tags/$TAG' && scripts/deploy.sh '$TAG' '$PUBLIC_HOST'"

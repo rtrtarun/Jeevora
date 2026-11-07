@@ -1,0 +1,96 @@
+name: deploy
+
+# Plan item P2.8. A v* tag (or a manual run) builds and signs the images once, deploys them to staging, and, after a
+# manual approval on the `production` environment, deploys the same images to production. Each deploy validates the
+# configuration, applies the backward-compatible migrations, smoke-tests the release and rolls back automatically when
+# the smoke test fails (scripts/deploy.sh).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to deploy (default: the pushed tag)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless image signing
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          [[ "$tag" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "bad tag"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "registry=ghcr.io/${GITHUB_REPOSITORY,,}/" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v3
+      - name: Build, push and sign
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          REGISTRY: ghcr.io/${{ github.repository }}/
+        run: |
+          registry="${REGISTRY,,}"
+          for image in api:backend web:frontend; do
+            name="${registry}jeevora-${image%%:*}:${TAG}"
+            docker build -t "$name" "${image##*:}"
+            docker push "$name"
+            cosign sign --yes "$(docker inspect --format '{{index .RepoDigests 0}}' "$name")"
+          done
+
+  staging:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to staging
+        uses: ./.github/actions/remote-deploy
+        with:
+          tag: ${{ needs.build.outputs.tag }}
+          host: ${{ secrets.DEPLOY_HOST }}
+          user: ${{ secrets.DEPLOY_USER }}
+          ssh-key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known-hosts: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          public-host: ${{ vars.PUBLIC_HOST }}
+
+  production:
+    needs: [build, staging]
+    runs-on: ubuntu-latest
+    environment: production # configure required reviewers on this environment: that is the manual approval
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to production
+        uses: ./.github/actions/remote-deploy
+        with:
+          tag: ${{ needs.build.outputs.tag }}
+          host: ${{ secrets.DEPLOY_HOST }}
+          user: ${{ secrets.DEPLOY_USER }}
+          ssh-key: ${{ secrets.DEPLOY_SSH_KEY }}
+          known-hosts: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          public-host: ${{ vars.PUBLIC_HOST }}

@@ -25,6 +25,15 @@ class Instruments:
         self.access_denied = meter.create_counter(
             "jeevora.access.denied", description="Requests refused for authentication (401) or authorisation (403)"
         )
+        self.ai_tokens = meter.create_counter(
+            "jeevora.ai.tokens", description="Model tokens used (labels: provider, direction input|output)"
+        )
+        self.ai_provider_seconds = meter.create_histogram(
+            "jeevora.ai.provider.duration", unit="s", description="Time of one model provider call (label: provider)"
+        )
+        self.ai_circuit_opened = meter.create_counter(
+            "jeevora.ai.circuit.opened", description="Times the model provider circuit breaker opened"
+        )
         self.outbox_processed = meter.create_counter(
             "jeevora.outbox.processed",
             description="Outbox events by outcome: done, discarded, retried, dead_lettered, deferred",

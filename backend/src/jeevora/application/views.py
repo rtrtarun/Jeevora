@@ -18,6 +18,7 @@ from jeevora.domain.enums import (
     ShadowKind,
     TaskStatus,
     TaskType,
+    UnderstandingStatus,
 )
 
 T = TypeVar("T")
@@ -118,6 +119,9 @@ class CommunicationView(CamelModel):
     sent_at: datetime | None = None
     delivery_status: DeliveryStatus
     acknowledgement_status: str
+    understanding_status: UnderstandingStatus = UnderstandingStatus.UNKNOWN
+    support_requested: bool = False
+    human_outreach_required: bool = False
     draft_text: str
     ai_generated: bool
     generated_by: str | None = None
@@ -339,6 +343,43 @@ class AnalyticsSummary(CamelModel):
     referrals: ReferralStats
     closure_blocked_attempts: int
     median_hours_from_result: dict[str, float]
+
+
+class Timing(CamelModel):
+    count: int
+    p50_hours: float
+    p90_hours: float
+
+
+class ChannelStats(CamelModel):
+    sent: int
+    delivered: int
+    acknowledged: int
+
+
+class PatientMeasures(CamelModel):
+    messages_sent: int
+    acknowledged: int
+    acknowledgement_rate: float | None = None
+    understanding: dict[str, int]
+    support_requested: int
+    human_outreach_open: int
+    repeat_outreach_cases: int  # cases with more than one approved message
+    by_channel: dict[str, ChannelStats]
+
+
+class JourneyAnalytics(CamelModel):
+    """Time and completeness measures over recorded cases (plan item P3.1). Always synthetic."""
+
+    synthetic: bool
+    note: str
+    time_from_result: dict[str, Timing]
+    ownership_coverage: float | None = None  # percent of open cases with a person or a team
+    closure_completeness: float | None = None  # percent of closed cases closed with all evidence (no override)
+    overdue_by_stage: dict[str, int]
+    delay_reasons: dict[str, int]  # exception rule codes raised, all time
+    reached_stage: dict[str, int]  # cases that ever reached each stage; the gaps between them are the drop-off
+    patient: PatientMeasures
 
 
 class GapRunSummary(CamelModel):
