@@ -109,3 +109,40 @@ ol.timeline li::before { content: ''; position: absolute; left: -6px; top: 5px; 
 .bar-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 .bar-label { width: 190px; font-size: 12px; }
 .bar { height: 12px; background: var(--primary); border-radius: 3px; min-width: 4px; }
+
+/* ---------- responsiveness and feedback ---------- */
+html { -webkit-text-size-adjust: 100%; }
+button, a, select, input, textarea { transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+button:active:not(:disabled) { transform: translateY(1px); }
+.card, .tile { transition: box-shadow 0.15s; }
+.tile:hover, .card:hover { box-shadow: 0 1px 6px rgba(16, 42, 67, 0.08); }
+tbody tr { transition: background-color 0.12s; }
+tbody tr:hover { background: #f5f9ff; }
+.topbar nav a { padding: 6px 4px; border-bottom: 2px solid transparent; }
+.topbar nav a:hover { text-decoration: none; border-bottom-color: #9fb3c8; }
+.demo-banner { background: var(--info-bg); color: #175cd3; padding: 6px 20px; font-size: 12px; text-align: center; }
+.table-scroll { overflow-x: auto; }
+.content > * { animation: fade-in 0.2s ease-out; }
+@keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+@media (max-width: 860px) {
+  .topbar { flex-wrap: wrap; gap: 8px 12px; padding: 10px 14px; }
+  .topbar .spacer { display: none; }
+  .content { padding: 14px; }
+}
+@media (max-width: 640px) {
+  body { font-size: 15px; }
+  input { min-width: 0; width: 100%; }
+  form.inline { flex-direction: column; align-items: stretch; }
+  .row { flex-wrap: wrap; }
+  .row.between { gap: 6px; }
+  .tabs { flex-wrap: wrap; }
+  button { min-height: 40px; }
+  dl { grid-template-columns: 1fr; }
+  dt { margin-top: 6px; font-size: 12px; }
+  table { display: block; overflow-x: auto; white-space: nowrap; }
+  .bar-label { width: 110px; }
+  .tiles { grid-template-columns: repeat(2, 1fr); }
+}

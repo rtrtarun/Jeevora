@@ -18,6 +18,7 @@ interface Pending { verifier: string; state: string }
 const PENDING_KEY = 'jeevora.oauth.pending';
 
 export async function loadAuthConfig(): Promise<AuthConfig> {
+  if (import.meta.env.VITE_DEMO === 'true') return { mode: 'demo' };
   const res = await fetch('/api/v1/auth/config');
   if (!res.ok) throw new Error('Could not load sign-in configuration');
   return (await res.json()) as AuthConfig;
