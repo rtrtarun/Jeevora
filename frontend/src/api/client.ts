@@ -4,6 +4,10 @@ import type {
   OverrideRequest, OwnershipEntry, Page, Pathway, Queue, ReferralView, Team,
 } from './types';
 import { caseViewPageSchema, parseResponse } from './schemas';
+import { DemoError, demoRequest } from './demo';
+
+/** True in the static GitHub Pages build, which has no backend and uses the in-browser demo data. */
+export const DEMO = import.meta.env.VITE_DEMO === 'true';
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public body?: unknown) {
@@ -42,6 +46,15 @@ export function onUnauthorized(handler: () => void) {
 const COLLECTION_SIZE = 200;
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (DEMO) {
+    const user = authHeader?.startsWith('Basic ') ? atob(authHeader.slice(6)).split(':')[0] : null;
+    try {
+      return await demoRequest<T>(method, path, body, user);
+    } catch (e) {
+      if (e instanceof DemoError) throw new ApiError(e.status, e.code, e.message, e.body);
+      throw e;
+    }
+  }
   if (tokenExpiresAt > 0 && Date.now() > tokenExpiresAt - 15_000) {
     clearCredentials();
     unauthorizedHandler?.();

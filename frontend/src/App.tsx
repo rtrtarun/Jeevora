@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, clearCredentials, onUnauthorized, setBearerToken } from './api/client';
+import { DEMO, api, clearCredentials, onUnauthorized, setBearerToken } from './api/client';
 import type { Me } from './api/types';
 import { completeLoginIfCallback, endSession, loadAuthConfig, type AuthConfig } from './auth/oidc';
 import { Analytics } from './pages/Analytics';
@@ -64,6 +64,7 @@ export default function App() {
 
   return (
     <>
+      {DEMO && <div className="demo-banner">Static demo: synthetic data kept in your browser, nothing is sent anywhere. Reloading resets it.</div>}
       <header className="topbar">
         <strong className="brand">Jeevora</strong>
         <nav>

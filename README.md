@@ -12,6 +12,8 @@
 
 > **A screening result that nobody acts on is a result that was never delivered.** Jeevora is a workflow-first, cross-provider care-loop orchestration and accountability platform: every case always has an owner, a next action and a due date, and it closes only with evidence and a clinician's confirmation.
 
+**Live demo:** <https://rtrtarun.github.io/Jeevora/> runs the web app on built-in synthetic data, with no server (the `pages` workflow). Pick a role to explore; a reload resets the data. Build it yourself with `VITE_DEMO=true npm run build` in `frontend/`.
+
 Status: release **0.2.0** (see [docs/releases/0.2.0.md](docs/releases/0.2.0.md) and the [changelog](docs/CHANGELOG.md)). What is built, partial, simulated and not built is listed in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
 > **Synthetic data only.** Every patient identifier is fictional (`SYN-...`, enforced by validation). There is no real EHR/FHIR/referral/messaging integration and nothing here proves clinical benefit. The demo sign-in is a placeholder; production uses OIDC (see [Production deployment](#production-deployment)). How it works and what to check if something seems missing: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, setCredentials } from '../api/client';
+import { DEMO, api, setCredentials } from '../api/client';
 import type { Me } from '../api/types';
 import { beginLogin, type AuthConfig } from '../auth/oidc';
 import { ErrorNote } from '../components/ui';
@@ -13,7 +13,7 @@ const DEMO_USERS: { username: string; hint: string }[] = [
 
 export function Login({ cfg, notice, onLogin }: { cfg: AuthConfig | null; notice: string | null; onLogin: (me: Me) => void }) {
   const [username, setUsername] = useState('coordinator1');
-  const [password, setPassword] = useState('');
+  const [password, setPassword] = useState(DEMO ? 'demo' : '');
   const [error, setError] = useState<string | null>(notice);
   const [busy, setBusy] = useState(false);
 
@@ -75,11 +75,20 @@ export function Login({ cfg, notice, onLogin }: { cfg: AuthConfig | null; notice
             ))}
           </select>
         </label>
-        <label>
-          Password
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
-        </label>
-        <p className="muted small">The demo password is set by <code>JEEVORA_DEMO_PASSWORD</code> (default in the README).</p>
+        {DEMO ? (
+          <p className="muted small">
+            This is a static demo: no server is involved and the synthetic cases live in your browser, so a reload
+            resets them. Pick a role to explore; there is no password.
+          </p>
+        ) : (
+          <>
+            <label>
+              Password
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+            </label>
+            <p className="muted small">The demo password is set by <code>JEEVORA_DEMO_PASSWORD</code> (default in the README).</p>
+          </>
+        )}
         <ErrorNote error={error} />
         <button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
