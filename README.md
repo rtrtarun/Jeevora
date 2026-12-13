@@ -1,15 +1,45 @@
 # Jeevora
 
-Workflow-first, cross-provider **care-loop orchestration and accountability** platform for actionable screening
-results. React + TypeScript frontend, Python 3.12 + FastAPI API, PostgreSQL.
+[![CI](https://github.com/rtrtarun/Jeevora/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rtrtarun/Jeevora/actions/workflows/ci.yml)
+[![Release](https://github.com/rtrtarun/Jeevora/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/rtrtarun/Jeevora/actions/workflows/release.yml)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.121-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![License](https://img.shields.io/badge/license-not%20chosen%20yet-lightgrey)
 
-> **Synthetic data only.** Every patient identifier is fictional (`SYN-...`, enforced by validation). There is no real
-> EHR/FHIR/referral/messaging integration and nothing here proves clinical benefit. The demo sign-in is a placeholder;
-> production uses OIDC (see [Production](#production)).
-> What is and is not built: [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). How it works and what to
-> check if something seems missing: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+> **A screening result that nobody acts on is a result that was never delivered.** Jeevora is a workflow-first, cross-provider care-loop orchestration and accountability platform: every case always has an owner, a next action and a due date, and it closes only with evidence and a clinician's confirmation.
 
-## What it does
+Status: release **0.2.0** (see [docs/releases/0.2.0.md](docs/releases/0.2.0.md) and the [changelog](docs/CHANGELOG.md)). What is built, partial, simulated and not built is listed in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+
+> **Synthetic data only.** Every patient identifier is fictional (`SYN-...`, enforced by validation). There is no real EHR/FHIR/referral/messaging integration and nothing here proves clinical benefit. The demo sign-in is a placeholder; production uses OIDC (see [Production deployment](#production-deployment)). How it works and what to check if something seems missing: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+---
+
+## Table of contents
+
+1. [About the project](#about-the-project)
+2. [Key features](#key-features)
+3. [Tech stack](#tech-stack)
+4. [Project structure](#project-structure)
+5. [Getting started](#getting-started)
+6. [Usage examples](#usage-examples)
+7. [Testing](#testing)
+8. [Production deployment](#production-deployment)
+9. [Documentation map](#documentation-map)
+10. [Releases](#releases)
+11. [Roadmap and known issues](#roadmap-and-known-issues)
+12. [Contributing](#contributing)
+13. [License](#license)
+14. [Security notes](#security-notes)
+
+---
+
+## About the project
+
+### What it does
 
 A case follows one fictional pathway from result receipt to documented closure and always has an owner, a next action
 and a due date.
@@ -32,9 +62,63 @@ Result received -> Notification (human-approved draft) -> Acknowledgement -> Cli
 - **Audit.** Every transition, approval, rejection, edit, denial and closure decision is recorded with actor,
   before/after state, reason and correlation ID.
 
-## Run it
+### Why it is useful
 
-Needs [`just`](https://github.com/casey/just), Docker, and for local development `uv` (Python) and Node 20+.
+- Results do not get lost between providers: a gap (an overdue acknowledgement, a stalled referral, an unassigned case) becomes a visible queue item instead of a silent failure.
+- Nothing closes on assumption: closure needs the required evidence **and** a clinician's confirmation, and a blocked closure is audited.
+- AI never decides: it drafts text for a person to approve, and the case state is re-checked before anything is sent.
+
+---
+
+## Key features
+
+- **Deterministic workflow core:** versioned workflows (`workflows/`), ownership history, tasks, due dates and escalation, all in code.
+- **Referrals and appointments:** accepted/rejected/attended/outcome events with out-of-order refusal, missed-appointment and provider-information paths.
+- **Human-approved communication:** AI-assisted drafts, grounding and clinical-wording validation, template fallback, approve/reject, simulated delivery with retries and a dead letter.
+- **Evidence-gated closure** with an administrator-approved override path.
+- **Tamper-evident audit:** hash chain sealed at commit, verified hourly, exposed to auditors.
+- **Security by default:** row-level security, role and team permission matrix, patient consent, rate limits, log redaction, OIDC (Authorization Code + PKCE).
+- **Operations:** outbox with retries, feature flags, shadow mode, health/readiness/version endpoints, alert rules, rollback check and load baseline.
+
+---
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| API | Python 3.12, FastAPI, Pydantic 2, SQLAlchemy 2, Alembic |
+| Web | React 19, TypeScript, Vite, nginx |
+| Database | PostgreSQL 16 (SQLite for local development and tests) |
+| Identity | OAuth2 / OIDC (Auth0 as code in `infra/auth0/`), PyJWT |
+| Observability | OpenTelemetry (OTLP), Prometheus alert rules (`infra/monitoring/`) |
+| Packaging and CI | Docker, Docker Compose, `just`, GitHub Actions, Trivy, Semgrep, Gitleaks |
+| Tooling | `uv` (Python), npm, ruff, mypy, pytest, ESLint, Vitest |
+
+---
+
+## Project structure
+
+```
+backend/            FastAPI app (src/jeevora/{api,application,domain,infrastructure,workflows,agents,integrations,security,observability}), tests, Dockerfile
+frontend/           React + TypeScript (Vite) and nginx image
+docs/               ARCHITECTURE.md, IMPLEMENTATION_PLAN.md, IMPLEMENTATION_STATUS.md, THREAT_MODEL.md, RESTORE_DRILL.md, CHANGELOG.md, adr/, releases/, perf/
+infra/              postgres/ (roles, backup, restore drill), azure/ (WAF, PostgreSQL), auth0/, gateway/, monitoring/
+scripts/            deploy.sh, rollback_check.py, verify_oidc.py, load_baseline.py, alert_drill.py
+.github/workflows/  ci.yml, deploy.yml, release.yml
+docker-compose.yml  local demo stack          docker-compose.prod.yml  production reference topology
+justfile            development, release, deployment, security and operations commands
+VERSION             the release number (the only place it is written)
+```
+
+---
+
+## Getting started
+
+### Prerequisites
+
+[`just`](https://github.com/casey/just) and Docker. For local development without Docker also `uv` (Python 3.12) and Node 20+.
+
+### Run it
 
 ```bash
 just up          # PostgreSQL + API + web, demo users, seeded synthetic cases
@@ -55,6 +139,10 @@ just ci          # lint, types, backend tests, web build
 
 All commands: `just --list`.
 
+---
+
+## Usage examples
+
 ### Demo users
 
 Password for all: `jeevora-demo` (override with `JEEVORA_DEMO_PASSWORD`). Local/test only; refused in production.
@@ -67,7 +155,7 @@ Password for all: `jeevora-demo` (override with `JEEVORA_DEMO_PASSWORD`). Local/
 | `auditor1` | AUDITOR | read-only incl. audit trail |
 | `integration1` | INTEGRATION | create cases, report referral events (simulated external systems) |
 
-## Five-minute walkthrough
+### Five-minute walkthrough
 
 1. **coordinator1**: Dashboard. Queues: *Unassigned* (SYN-1001), *Overdue*, *Failed / rejected / stalled*
    (SYN-1003, 1004, 1008, 1009, raised by gap detection).
@@ -85,7 +173,7 @@ Password for all: `jeevora-demo` (override with `JEEVORA_DEMO_PASSWORD`). Local/
    as **clinician1** open a case in closure review that is missing only evidence (SYN-1011), *Request override* with a
    reason, then as **admin1** approve it and as **clinician1** close with it.
 
-## API
+### API
 
 | Area | Endpoints |
 |---|---|
@@ -104,7 +192,24 @@ Cross-cutting: role checks on every route, request validation, optimistic concur
 `409 STALE_VERSION`), stable error body `{code, message, correlationId, details?}` (`X-Correlation-Id` is propagated),
 bounded pagination, rate limits (`429 RATE_LIMITED` with `Retry-After`), no stack traces or SQL in responses.
 
-## Production
+---
+
+## Testing
+
+```bash
+just ci            # ruff, mypy, backend tests, web lint and build
+just test          # backend unit, integration, contract and end-to-end tests
+just test-pg       # the suite on PostgreSQL as the restricted role (row-level security applies)
+just security      # dependency, SAST, secret and image scans, SBOMs
+just rollback-check   # the previous release on the new schema
+just alerts-test   # alert rule unit tests
+```
+
+CI (`.github/workflows/ci.yml`) runs the same gates on every pull request and push to `main`.
+
+---
+
+## Production deployment
 
 The API refuses to start in `JEEVORA_ENVIRONMENT=production` unless it is safe: OIDC auth, PostgreSQL, no seeding, no
 auto-migrate, trusted hosts, https-only CORS, rate limiting on, an audit key of at least 32 characters, secrets from Key
@@ -147,16 +252,60 @@ just dev-idp 0.0.0.0     # terminal 1: dev OAuth2 provider on :9000 (local only)
 just up-oidc             # terminal 2: stack with the API in OIDC mode; open http://localhost:5173
 ```
 
-## Layout
+---
 
-```
-backend/            FastAPI app (src/jeevora/{api,application,domain,infrastructure,workflows,agents,integrations,security,observability}), tests, Dockerfile
-frontend/           React + TypeScript (Vite) and nginx image
-docs/               ARCHITECTURE.md, IMPLEMENTATION_PLAN.md, IMPLEMENTATION_STATUS.md, THREAT_MODEL.md, RESTORE_DRILL.md, adr/
-infra/              postgres/ (roles, backup, restore drill), azure/ (WAF, PostgreSQL), auth0/, gateway/
-docker-compose.yml  local demo stack          docker-compose.prod.yml  production reference topology
-justfile            development, release, deployment, security and operations commands
-```
+## Documentation map
+
+| Need | Read |
+|---|---|
+| How it works, deployment, rollback and migration policy | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| What is built and what is not | [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) |
+| Plan and phases | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) |
+| Threats and mitigations | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) |
+| Edge cases | [docs/EDGE_CASES.md](docs/EDGE_CASES.md) |
+| Design decisions | [docs/adr/](docs/adr/README.md) |
+| Backup and restore drill | [docs/RESTORE_DRILL.md](docs/RESTORE_DRILL.md) |
+| Performance baselines | [docs/perf/](docs/perf/README.md) |
+| Every change | [docs/CHANGELOG.md](docs/CHANGELOG.md) |
+| Release notes | [docs/releases/](docs/releases/) |
+| How to contribute and release | [CONTRIBUTING.md](CONTRIBUTING.md) |
+
+---
+
+## Releases
+
+`VERSION` is the only place the release number is written (`backend/pyproject.toml` must equal it). Merging a change to `VERSION` on `main` runs CI and the [`release`](.github/workflows/release.yml) workflow, which creates the GitHub Release `vX.Y.Z` (a pre-release while `0.x`) with the notes from `docs/releases/X.Y.Z.md`. Deployment is a separate, approved step: run the [`deploy`](.github/workflows/deploy.yml) workflow with the tag. Steps are in [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
+
+---
+
+## Roadmap and known issues
+
+The full plan is in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md). Known blockers before real production use (details in section 14 of the architecture doc):
+
+- The Auth0 tenant is written as code (`infra/auth0/`) but not applied, so there has been no real sign-in yet.
+- Key Vault and the WAF policy have not been tried in Azure.
+- The restore drill has run locally, not on the production server.
+- The delivery pipeline (`deploy`) has not run against a real staging host.
+- Real patient data needs privacy and clinical-safety review first.
+
+---
+
+## Contributing
+
+Contributions are welcome. The short version, with the full rules in [CONTRIBUTING.md](CONTRIBUTING.md):
+
+1. Branch from `main` (`task/<name>`).
+2. Keep the workflow core deterministic: no AI call decides state, ownership or closure.
+3. Add tests, run `just ci`, and add a line under **Unreleased** in `docs/CHANGELOG.md` in the same commit.
+4. Open a pull request describing what changed, what you ran, and anything you could not verify.
+
+---
+
+## License
+
+**No license has been chosen yet**, so by default all rights are reserved and nobody else may legally use, copy or modify the code. Add a `LICENSE` file before accepting outside contributions.
+
+---
 
 ## Security notes
 

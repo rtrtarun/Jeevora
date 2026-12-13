@@ -34,7 +34,7 @@ def post_json(url: str, headers: dict[str, str], body: dict[str, Any], timeout: 
         url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", **headers}, method="POST"
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as response:  # noqa: S310 - https enforced in production
+        with urllib.request.urlopen(req, timeout=timeout) as response:  # noqa: S310  # nosec B310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected - https enforced in production
             parsed = json.loads(response.read())
     except urllib.error.HTTPError as e:
         if e.code == 429 or e.code >= 500:

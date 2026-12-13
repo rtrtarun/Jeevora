@@ -245,8 +245,8 @@ jobs:
       - run: docker build -t jeevora-${{ matrix.name }}:ci ${{ matrix.context }}
       - name: Trivy image scan (HIGH and CRITICAL with a fix fail the job)
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.76.1 image --no-progress \
-            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 jeevora-${{ matrix.name }}:ci
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/.trivyignore:/.trivyignore:ro" aquasec/trivy:0.76.1 image --no-progress \
+            --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /.trivyignore --exit-code 1 jeevora-${{ matrix.name }}:ci
       - name: CycloneDX SBOM of the image
         if: always()
         run: |

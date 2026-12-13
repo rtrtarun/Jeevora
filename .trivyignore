@@ -1,0 +1,4 @@
+# Trivy reports setuptools 70.3.0 (no file path) on the python:3.15-slim base image, which does not contain setuptools:
+# `pip list` shows only pip, and the same finding appears when the unmodified base image is scanned. The image
+# installs no setuptools, so the vulnerable code is not present. Remove this once Trivy or the base image stops reporting it.
+CVE-2025-47273
