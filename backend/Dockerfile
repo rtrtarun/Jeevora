@@ -8,9 +8,7 @@ COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
 FROM python:3.15-slim
-# The base image bundles an old setuptools (CVE-2025-47273); upgrade it so the image scan stays clean.
-RUN pip install --no-cache-dir --upgrade "setuptools>=78.1.1" \
- && useradd --system --uid 10001 --no-create-home jeevora
+RUN useradd --system --uid 10001 --no-create-home jeevora
 COPY --from=build /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001
