@@ -66,3 +66,40 @@ jobs:
           [[ "$VERSION" == 0.* ]] && flags+=(--prerelease)
           gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
             --notes-file release-notes.md --generate-notes "${flags[@]}"
+
+  # Publishes the images to GitHub Packages (GHCR) under the release tag. This does not deploy anything; `deploy`
+  # builds the same tag again for staging and production. A version whose image already exists is left unchanged.
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless image signing
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v3
+      - name: Build, push and sign
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          REGISTRY: ghcr.io/${{ github.repository }}/
+        run: |
+          registry="${REGISTRY,,}"
+          for image in api:backend web:frontend; do
+            base="${registry}jeevora-${image%%:*}"
+            if docker manifest inspect "${base}:v${VERSION}" >/dev/null 2>&1; then
+              echo "::notice::${base}:v${VERSION} already exists; left unchanged."
+              continue
+            fi
+            docker build -t "${base}:v${VERSION}" -t "${base}:latest" "${image##*:}"
+            docker push "${base}:v${VERSION}"
+            docker push "${base}:latest"
+            cosign sign --yes "$(docker inspect --format '{{index .RepoDigests 0}}' "${base}:v${VERSION}")"
+          done
